@@ -1,30 +1,30 @@
-# BePresent Local
+# BePresent
 
-A 100% local, privacy-first native Android screen-detox app built with Kotlin and Jetpack Compose for Android 15 (tuned for the Samsung Galaxy A17 6.7" 90Hz Super AMOLED display).
+A 100% local, privacy-first native Android screen-detox app built with Kotlin and Jetpack Compose for Android 15+ (tuned for the Samsung Galaxy A17 6.7" 90Hz Super AMOLED display).
 
-## Privacy First
+## Privacy & Banking Safety First
 
 - **Zero network access**: No `INTERNET` permission, no accounts, no cloud sync, and no analytics or telemetry.
-- **On-device storage**: All rules, schedules, focus sessions, and usage snapshots live locally in Room SQLite and Preferences DataStore (`android:allowBackup="false"`).
-- **Local JSON backups**: Export and import your configuration manually using Android's system document picker.
+- **100% GPay & UPI safe**: Uses zero `AccessibilityService` and zero `DeviceAdmin`. App monitoring runs through a whisper-quiet `UsageStatsManager` foreground service (`AppGuardService`, idle when screen is off), paired with `BankingSafetyFilter` so GPay, PhonePe, Paytm, BHIM, CRED, Samsung Pay, banking apps, WhatsApp, Settings, and dialers are never intercepted or shown in the app picker.
+- **On-device storage**: All rules, daily usage snapshots, and pause history stay locally in Room SQLite and Preferences DataStore (`android:allowBackup="false"`).
 
 ## Key Features
 
-- **Present Score & Streaks**: Live daily Present Score (0–100) rendered in a Warm Obsidian OLED presence ring, daily goal tracking, and consecutive-day streaks.
-- **Focus Sessions & Toggleable Strict Mode**:
-  - Normal focus sessions with configurable temporary-unlock delay.
-  - Strict Mode sessions with Settings tamper guard, optional Device Admin uninstall protection, and a high-friction emergency escape hatch (uninterrupted 2-minute wait + manual verbatim phrase entry).
-- **Quick Shields & Short-Form Blockers**: One-tap Mihon Quick Block, Instagram Reels Blocker, and YouTube Shorts Blocker.
-- **Per-App Limits & Mindful Breathing Pause**: Daily time limits, daily open limits, continuous doomscrolling nudges, and a configurable 8-cycle × 8-second guided inhale/exhale breathing pause with subtle haptics before opening distracting apps.
-- **Recurring Schedules**: Day-of-week schedules with overnight wrap-around support (e.g., Bedtime 22:30–07:00).
-- **Insights & Glance Home-Screen Widget**: Today / 7-day / 30-day usage trends, hourly breakdown, and an OLED Jetpack Glance home-screen widget with 1-tap Focus launch.
-- **Samsung One UI Ready**: Built-in permissions and battery-optimization health checks.
+- **Mindful Breathing Pause (8 × 8s)**: Before opening any guarded app, BePresent guides you through 8 inhale/exhale cycles (8 seconds each, configurable in Settings) with subtle haptics and keep-screen-on support.
+- **Daily Time & Open Limits**: Pre-seeded defaults out of the box — Instagram (45m / 10 opens), YouTube (45m / 10 opens), Mihon (60m / 10 opens), and Reddit (45m / 10 opens) — editable in 3 taps with a searchable, banking-filtered app picker.
+- **2-Minute Wait → 5-Minute Temporary Pass**: Once a daily time or open limit is reached, waiting uninterrupted for 2 minutes unlocks 5 extra minutes before BePresent automatically intercepts again.
+- **Warm Obsidian 3-Tab UI**:
+  - **Home**: Present Score presence ring, daily screen-time goal bar, live guarded-app limit progress, and top-right Settings.
+  - **Apps**: Plain-English guarded app list with preset time/open chips and breathing toggle.
+  - **Stats**: Today / 7-Day / 30-Day interactive usage charts, pickups, stayed-present count, streaks, and top apps.
+  - **Settings**: 4 plain-English cards for Protection, Breathing Wait, Daily Screen Goal, and Appearance (Dark / Light / Auto).
+- **Glance Home-Screen Widget**: Minimalist obsidian Jetpack Glance widget displaying today's screen time, Present Score, streak, and guarded app count.
 
 ## Tech Stack
 
 - **Language & UI**: Kotlin, Jetpack Compose (Material 3), Navigation Compose, Jetpack Glance
 - **Data & Background**: Room (KSP), Preferences DataStore, WorkManager, Kotlinx Serialization
-- **Android APIs**: `AccessibilityService`, `UsageStatsManager`, `DevicePolicyManager`, `SYSTEM_ALERT_WINDOW`
+- **Android APIs**: `UsageStatsManager`, `ForegroundService` (`specialUse`), `SYSTEM_ALERT_WINDOW`
 - **SDK Targets**: `compileSdk 35`, `targetSdk 35`, `minSdk 26`
 
 ## Building Locally

@@ -1,46 +1,53 @@
 package com.bepresent.local
 
-import com.bepresent.local.data.db.FocusSessionEntity
 import com.bepresent.local.data.db.MonitoredAppEntity
-import com.bepresent.local.data.db.ScheduleEntity
-import com.bepresent.local.engine.BlockReason
+import com.bepresent.local.engine.BankingSafetyFilter
+import com.bepresent.local.engine.LimitReason
 import com.bepresent.local.engine.PolicyContext
 import com.bepresent.local.engine.PolicyDecision
 import com.bepresent.local.engine.PolicyEvaluator
+import com.bepresent.local.engine.RuntimeSessionState
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
-import java.time.DayOfWeek
-import java.time.LocalDateTime
 
 class PolicyEvaluatorTest {
 
     private val baseNowMillis = 1_750_000_000_000L
-    // 2025-06-16 is a Monday
-    private val mondayNoon = LocalDateTime.of(2025, 6, 16, 12, 0)
 
-    private fun monitoredApp(
+    @Before
+    fun setUp() {
+        RuntimeSessionState.clearAll()
+        RuntimeSessionState.setGuardRunning(false)
+    }
+
+    @After
+    fun tearDown() {
+        RuntimeSessionState.clearAll()
+        RuntimeSessionState.setGuardRunning(false)
+    }
+
+    private fun guardedApp(
         packageName: String = "com.instagram.android",
         displayName: String = "Instagram",
-        quickBlocked: Boolean = false,
-        isDistracting: Boolean = true,
-        mindfulPauseEnabled: Boolean = false,
-        dailyTimeLimitMinutes: Int = 0,
-        dailyOpenLimit: Int = 0,
-        doomscrollNudgeMinutes: Int = 15,
+        dailyTimeLimitMinutes: Int = 45,
+        dailyOpenLimit: Int = 10,
+        mindfulPauseEnabled: Boolean = true,
         alwaysExempt: Boolean = false
     ) = MonitoredAppEntity(
         packageName = packageName,
         displayName = displayName,
-        quickBlocked = quickBlocked,
-        isDistracting = isDistracting,
+        quickBlocked = false,
+        isDistracting = true,
         mindfulPauseEnabled = mindfulPauseEnabled,
         dailyTimeLimitMinutes = dailyTimeLimitMinutes,
         dailyOpenLimit = dailyOpenLimit,
-        doomscrollNudgeMinutes = doomscrollNudgeMinutes,
+        doomscrollNudgeMinutes = 0,
         alwaysExempt = alwaysExempt,
         createdAtMillis = baseNowMillis - 86_400_000L
     )
@@ -48,663 +55,395 @@ class PolicyEvaluatorTest {
     private fun baseContext(
         packageName: String = "com.instagram.android",
         nowMillis: Long = baseNowMillis,
-        nowDateTime: LocalDateTime = mondayNoon,
         monitoredApps: Map<String, MonitoredAppEntity> = mapOf(
-            "com.instagram.android" to monitoredApp()
+            "com.instagram.android" to guardedApp()
         ),
-        activeFocusSession: FocusSessionEntity? = null,
-        schedules: List<ScheduleEntity> = emptyList(),
         todayUsedMinutes: Int = 0,
         todayOpenCount: Int = 0,
-        hasActiveNormalUnlock: Boolean = false,
-        hasPauseCooldown: Boolean = false,
-        visibleWindowTextLower: String = "",
+        hasActiveTempAccess: Boolean = false,
+        isSessionApproved: Boolean = false,
         launcherPackages: Set<String> = setOf("com.sec.android.app.launcher")
     ) = PolicyContext(
         packageName = packageName,
         nowMillis = nowMillis,
-        nowDateTime = nowDateTime,
         monitoredApps = monitoredApps,
-        activeFocusSession = activeFocusSession,
-        schedules = schedules,
         todayUsedMinutes = todayUsedMinutes,
         todayOpenCount = todayOpenCount,
-        hasActiveNormalUnlock = hasActiveNormalUnlock,
-        hasPauseCooldown = hasPauseCooldown,
-        visibleWindowTextLower = visibleWindowTextLower,
+        hasActiveTempAccess = hasActiveTempAccess,
+        isSessionApproved = isSessionApproved,
         launcherPackages = launcherPackages,
         selfPackageName = "com.bepresent.local"
     )
 
     // -------------------------------------------------------------------------
-    // 1. Always-exempt apps
+    // 1. BankingSafetyFilter: GPay, UPI, Banking, System, and Self Hard Safety
     // -------------------------------------------------------------------------
 
     @Test
-    fun alwaysExemptApps_areAlwaysAllowedEvenDuringStrictFocusAndQuickBlock() {
-        val strictSession = FocusSessionEntity(
-            id = 10L,
-            label = "Deep Work",
-            startTimeMillis = baseNowMillis - 60_000L,
-            plannedEndTimeMillis = baseNowMillis + 3_600_000L,
-            strictMode = true,
-            status = FocusSessionEntity.STATUS_ACTIVE,
-            targetPackagesCsv = ""
+    fun bankingSafetyFilter_protectsGPayUpiBanksAndEssentialSystemApps() {
+        val mustBeProtected = listOf(
+            "com.google.android.apps.nbu.paisa.user" to "Google Pay",
+            "com.google.android.apps.walletnfcrel" to "Google Wallet",
+            "com.phonepe.app" to "PhonePe",
+            "net.one97.paytm" to "Paytm",
+            "in.org.npci.upiapp" to "BHIM",
+            "com.dreamplug.androidapp" to "CRED",
+            "com.samsung.android.spay" to "Samsung Wallet",
+            "com.sbi.lotusintouch" to "YONO SBI",
+            "com.snapwork.hdfc" to "HDFC Bank",
+            "com.csam.icici.bank.imobile" to "iMobile Pay",
+            "com.axis.mobile" to "Axis Mobile",
+            "com.msf.kbank.mobile" to "Kotak Bank",
+            "com.zerodha.kite3" to "Kite",
+            "com.nextbillion.groww" to "Groww",
+            "com.whatsapp" to "WhatsApp",
+            "com.android.settings" to "Settings",
+            "com.samsung.android.settings" to "Settings",
+            "com.samsung.android.dialer" to "Phone",
+            "com.android.emergency" to "Emergency",
+            "com.sec.android.app.clockpackage" to "Clock",
+            "com.sec.android.app.camera" to "Camera",
+            "com.sec.android.app.launcher" to "One UI Home",
+            "com.bepresent.local" to "BePresent"
         )
 
-        val exemptPackages = listOf(
-            "com.bepresent.local",              // Self
-            "com.sec.android.app.launcher",     // Launcher
-            "com.android.dialer",               // Android Dialer
-            "com.samsung.android.dialer",       // Samsung Dialer
-            "com.samsung.android.incallui",     // In-Call UI
-            "com.google.android.dialer",        // Google Dialer
-            "com.android.phone",                // Phone
-            "com.android.emergency",            // Emergency
-            "com.sec.android.app.clockpackage", // Samsung Clock
-            "com.google.android.deskclock",     // Google Clock
-            "com.android.deskclock",            // AOSP Clock
-            "com.android.systemui",             // System UI
-            "com.sec.android.app.camera"        // Camera
-        )
-
-        for (pkg in exemptPackages) {
-            val rules = mapOf(
-                pkg to monitoredApp(
-                    packageName = pkg,
-                    displayName = pkg,
-                    quickBlocked = true,
-                    isDistracting = true,
-                    mindfulPauseEnabled = true
-                )
+        for ((pkg, label) in mustBeProtected) {
+            assertTrue(
+                "Expected $pkg ($label) to be protected by BankingSafetyFilter",
+                BankingSafetyFilter.isProtectedApp(pkg, label)
             )
+
+            // Even if erroneously present in monitoredApps with strict 1m/1-open limits, evaluator MUST Allow
             val ctx = baseContext(
                 packageName = pkg,
-                monitoredApps = rules,
-                activeFocusSession = strictSession
+                monitoredApps = mapOf(
+                    pkg to guardedApp(
+                        packageName = pkg,
+                        displayName = label,
+                        dailyTimeLimitMinutes = 1,
+                        dailyOpenLimit = 1,
+                        mindfulPauseEnabled = true
+                    )
+                ),
+                todayUsedMinutes = 120,
+                todayOpenCount = 50
             )
-            assertTrue("Expected $pkg to be always exempt", PolicyEvaluator.isAlwaysExempt(pkg, ctx))
-            assertEquals("Expected Allow for exempt $pkg", PolicyDecision.Allow, PolicyEvaluator.evaluate(ctx))
+            assertEquals("Expected Allow for protected app $pkg", PolicyDecision.Allow, PolicyEvaluator.evaluate(ctx))
         }
     }
 
     @Test
-    fun userMarkedAlwaysExemptApp_isAllowedEvenUnderStrictFocus() {
-        val bankPkg = "com.example.authenticator"
-        val strictSession = FocusSessionEntity(
-            id = 11L,
-            label = "Strict Session",
-            startTimeMillis = baseNowMillis - 60_000L,
-            plannedEndTimeMillis = baseNowMillis + 3_600_000L,
-            strictMode = true,
-            status = FocusSessionEntity.STATUS_ACTIVE,
-            targetPackagesCsv = bankPkg
-        )
-        val ctx = baseContext(
-            packageName = bankPkg,
-            monitoredApps = mapOf(
-                bankPkg to monitoredApp(
-                    packageName = bankPkg,
-                    displayName = "Authenticator",
-                    quickBlocked = true,
-                    alwaysExempt = true
-                )
-            ),
-            activeFocusSession = strictSession
-        )
+    fun bankingSafetyFilter_detectsUnknownFinanceAndUpiAppsByKeywords_withoutFalsePositives() {
+        // Keyword / token matches for unknown banking & payment apps
+        assertTrue(BankingSafetyFilter.isProtectedApp("com.bob.mobilebanking", "bob World"))
+        assertTrue(BankingSafetyFilter.isProtectedApp("in.custom.superupi", "SuperPay"))
+        assertTrue(BankingSafetyFilter.isProtectedApp("com.example.app", "My UPI Wallet"))
+        assertTrue(BankingSafetyFilter.isProtectedApp("com.example.totp", "2FA Authenticator"))
+        assertTrue(BankingSafetyFilter.isProtectedApp("com.example.fin", "NetBanking"))
+        assertTrue(BankingSafetyFilter.isProtectedApp("com.custom.launcher", "Nova", setOf("com.custom.launcher")))
+        assertTrue(BankingSafetyFilter.isProtectedApp(""))
 
-        assertTrue(PolicyEvaluator.isAlwaysExempt(bankPkg, ctx))
-        assertEquals(PolicyDecision.Allow, PolicyEvaluator.evaluate(ctx))
+        // Guarded distracting apps MUST NOT be false-positived
+        val guardedApps = listOf(
+            "com.instagram.android" to "Instagram",
+            "com.google.android.youtube" to "YouTube",
+            "app.mihon" to "Mihon",
+            "com.reddit.frontpage" to "Reddit",
+            "com.zhiliaoapp.musically" to "TikTok",
+            "com.twitter.android" to "X",
+            "com.netflix.mediaclient" to "Netflix"
+        )
+        for ((pkg, label) in guardedApps) {
+            assertFalse(
+                "Did not expect $pkg ($label) to be blocked by BankingSafetyFilter",
+                BankingSafetyFilter.isProtectedApp(pkg, label)
+            )
+        }
     }
 
     // -------------------------------------------------------------------------
-    // 2. Focus Sessions (Normal, Strict, Normal Unlock, Targeted, Expired)
+    // 2. Unmonitored & Exempt Apps
     // -------------------------------------------------------------------------
 
     @Test
-    fun normalFocusSession_blocksDistractingApp_andAllowsWithNormalUnlock() {
-        val session = FocusSessionEntity(
-            id = 42L,
-            label = "Study Sprint",
-            startTimeMillis = baseNowMillis - 300_000L,
-            plannedEndTimeMillis = baseNowMillis + 1_500_000L,
-            strictMode = false,
-            status = FocusSessionEntity.STATUS_ACTIVE,
-            targetPackagesCsv = ""
-        )
-
-        val blocked = PolicyEvaluator.evaluate(
-            baseContext(activeFocusSession = session, hasActiveNormalUnlock = false)
-        )
-        assertTrue(blocked is PolicyDecision.HardBlock)
-        val hardBlock = blocked as PolicyDecision.HardBlock
-        assertEquals(BlockReason.FOCUS_SESSION, hardBlock.reason)
-        assertEquals("Study Sprint", hardBlock.title)
-        assertFalse(hardBlock.strictMode)
-        assertEquals(session.plannedEndTimeMillis, hardBlock.endsAtMillis)
-        assertEquals(42L, hardBlock.focusSessionId)
-
-        val unlocked = PolicyEvaluator.evaluate(
-            baseContext(activeFocusSession = session, hasActiveNormalUnlock = true)
-        )
-        assertEquals(PolicyDecision.Allow, unlocked)
-    }
-
-    @Test
-    fun strictFocusSession_blocksDistractingApp_andIgnoresNormalUnlock() {
-        val strictSession = FocusSessionEntity(
-            id = 99L,
-            label = "Strict Deep Work",
-            startTimeMillis = baseNowMillis - 120_000L,
-            plannedEndTimeMillis = baseNowMillis + 2_400_000L,
-            strictMode = true,
-            status = FocusSessionEntity.STATUS_ACTIVE,
-            targetPackagesCsv = ""
-        )
-
-        val decision = PolicyEvaluator.evaluate(
-            baseContext(activeFocusSession = strictSession, hasActiveNormalUnlock = true)
-        )
-        assertTrue(decision is PolicyDecision.HardBlock)
-        val hardBlock = decision as PolicyDecision.HardBlock
-        assertEquals(BlockReason.FOCUS_SESSION, hardBlock.reason)
-        assertTrue(hardBlock.strictMode)
-        assertEquals(99L, hardBlock.focusSessionId)
-        assertEquals(strictSession.plannedEndTimeMillis, hardBlock.endsAtMillis)
-    }
-
-    @Test
-    fun focusSession_withSpecificTargets_blocksOnlyTargetedApps() {
-        val mihon = monitoredApp(packageName = "app.mihon", displayName = "Mihon", isDistracting = false)
-        val insta = monitoredApp(packageName = "com.instagram.android", displayName = "Instagram", isDistracting = true)
-        val apps = mapOf("app.mihon" to mihon, "com.instagram.android" to insta)
-
-        val targetedSession = FocusSessionEntity(
-            id = 7L,
-            label = "No Manga",
-            startTimeMillis = baseNowMillis - 10_000L,
-            plannedEndTimeMillis = baseNowMillis + 600_000L,
-            strictMode = false,
-            status = FocusSessionEntity.STATUS_ACTIVE,
-            targetPackagesCsv = "app.mihon"
-        )
-
-        val mihonDecision = PolicyEvaluator.evaluate(
-            baseContext(packageName = "app.mihon", monitoredApps = apps, activeFocusSession = targetedSession)
-        )
-        assertTrue(mihonDecision is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.FOCUS_SESSION, (mihonDecision as PolicyDecision.HardBlock).reason)
-
-        val instaDecision = PolicyEvaluator.evaluate(
-            baseContext(packageName = "com.instagram.android", monitoredApps = apps, activeFocusSession = targetedSession)
-        )
-        assertEquals(PolicyDecision.Allow, instaDecision)
-    }
-
-    @Test
-    fun expiredOrCancelledFocusSession_doesNotBlock() {
-        val expiredSession = FocusSessionEntity(
-            id = 1L,
-            label = "Ended",
-            startTimeMillis = baseNowMillis - 3_600_000L,
-            plannedEndTimeMillis = baseNowMillis, // nowMillis >= plannedEndTimeMillis
-            strictMode = true,
-            status = FocusSessionEntity.STATUS_ACTIVE
-        )
+    fun unmonitoredOrAlwaysExemptApp_isAllowed() {
         assertEquals(
             PolicyDecision.Allow,
-            PolicyEvaluator.evaluate(baseContext(activeFocusSession = expiredSession))
+            PolicyEvaluator.evaluate(baseContext(packageName = "com.example.notes"))
         )
 
-        val cancelledSession = FocusSessionEntity(
-            id = 2L,
-            label = "Cancelled",
-            startTimeMillis = baseNowMillis - 60_000L,
-            plannedEndTimeMillis = baseNowMillis + 600_000L,
-            strictMode = false,
-            status = FocusSessionEntity.STATUS_CANCELLED_NORMAL
+        val exemptRule = guardedApp(
+            packageName = "com.example.reader",
+            displayName = "Reader",
+            dailyTimeLimitMinutes = 10,
+            dailyOpenLimit = 2,
+            alwaysExempt = true
         )
-        assertEquals(
-            PolicyDecision.Allow,
-            PolicyEvaluator.evaluate(baseContext(activeFocusSession = cancelledSession))
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // 3. Schedules (same-day, overnight wrap-around, day-of-week bitmask)
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun sameDaySchedule_respectsBoundariesAndDayOfWeekBitmask() {
-        val weekdaysMask = PolicyEvaluator.dayOfWeekBit(DayOfWeek.MONDAY) or
-            PolicyEvaluator.dayOfWeekBit(DayOfWeek.WEDNESDAY) or
-            PolicyEvaluator.dayOfWeekBit(DayOfWeek.FRIDAY)
-
-        val workSchedule = ScheduleEntity(
-            id = 1L,
-            name = "Work Block",
-            startHour = 9,
-            startMinute = 0,
-            endHour = 17,
-            endMinute = 0,
-            daysOfWeekMask = weekdaysMask,
-            strictMode = false,
-            enabled = true
-        )
-
-        // Monday 2025-06-16
-        assertFalse(PolicyEvaluator.isScheduleActiveAt(workSchedule, LocalDateTime.of(2025, 6, 16, 8, 59)))
-        assertTrue(PolicyEvaluator.isScheduleActiveAt(workSchedule, LocalDateTime.of(2025, 6, 16, 9, 0)))
-        assertTrue(PolicyEvaluator.isScheduleActiveAt(workSchedule, LocalDateTime.of(2025, 6, 16, 16, 59)))
-        assertFalse(PolicyEvaluator.isScheduleActiveAt(workSchedule, LocalDateTime.of(2025, 6, 16, 17, 0)))
-
-        // Tuesday 2025-06-17 (not in bitmask)
-        assertFalse(PolicyEvaluator.isScheduleActiveAt(workSchedule, LocalDateTime.of(2025, 6, 17, 12, 0)))
-
-        // Wednesday 2025-06-18 (in bitmask)
-        assertTrue(PolicyEvaluator.isScheduleActiveAt(workSchedule, LocalDateTime.of(2025, 6, 18, 12, 0)))
-
-        // Disabled schedule is never active
-        assertFalse(
-            PolicyEvaluator.isScheduleActiveAt(
-                workSchedule.copy(enabled = false),
-                LocalDateTime.of(2025, 6, 16, 12, 0)
-            )
-        )
-
-        // End millis calculation at 15:30 -> 90 minutes remaining
-        val endMillis = PolicyEvaluator.scheduleEndMillis(
-            workSchedule,
-            LocalDateTime.of(2025, 6, 16, 15, 30),
-            baseNowMillis
-        )
-        assertEquals(baseNowMillis + 90 * 60_000L, endMillis)
-    }
-
-    @Test
-    fun overnightSchedule_2230To0700_wrapsMidnightAndChecksYesterdayBit() {
-        // Active ONLY on Sunday nights (Sunday 22:30 -> Monday 07:00)
-        val sundayOnlyMask = PolicyEvaluator.dayOfWeekBit(DayOfWeek.SUNDAY)
-        val bedtime = ScheduleEntity(
-            id = 2L,
-            name = "Sunday Bedtime",
-            startHour = 22,
-            startMinute = 30,
-            endHour = 7,
-            endMinute = 0,
-            daysOfWeekMask = sundayOnlyMask,
-            strictMode = true,
-            enabled = true
-        )
-
-        // Sunday 2025-06-15
-        assertFalse(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 15, 22, 29)))
-        assertTrue(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 15, 22, 30)))
-        assertTrue(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 15, 23, 59)))
-
-        // Monday 2025-06-16 early morning (yesterday was Sunday -> in mask!)
-        assertTrue(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 16, 0, 0)))
-        assertTrue(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 16, 6, 59)))
-        assertFalse(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 16, 7, 0)))
-
-        // Monday night (Monday NOT in mask) and Tuesday morning (yesterday was Monday -> NOT in mask)
-        assertFalse(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 16, 23, 0)))
-        assertFalse(PolicyEvaluator.isScheduleActiveAt(bedtime, LocalDateTime.of(2025, 6, 17, 2, 0)))
-
-        // End millis during evening part (23:00 -> 07:00 = 8 hours = 480 min)
-        assertEquals(
-            baseNowMillis + 480 * 60_000L,
-            PolicyEvaluator.scheduleEndMillis(bedtime, LocalDateTime.of(2025, 6, 15, 23, 0), baseNowMillis)
-        )
-        // End millis during morning part (02:30 -> 07:00 = 4.5 hours = 270 min)
-        assertEquals(
-            baseNowMillis + 270 * 60_000L,
-            PolicyEvaluator.scheduleEndMillis(bedtime, LocalDateTime.of(2025, 6, 16, 2, 30), baseNowMillis)
-        )
-    }
-
-    @Test
-    fun scheduleEvaluation_strictBlocksDespiteNormalUnlock_normalAllowsWithUnlock() {
-        val strictBedtime = ScheduleEntity(
-            id = 3L,
-            name = "Bedtime Lock",
-            startHour = 22,
-            startMinute = 30,
-            endHour = 7,
-            endMinute = 0,
-            daysOfWeekMask = 0b1111111,
-            strictMode = true,
-            enabled = true
-        )
-        val lateNight = LocalDateTime.of(2025, 6, 16, 23, 15)
-
-        val strictDecision = PolicyEvaluator.evaluate(
-            baseContext(
-                nowDateTime = lateNight,
-                schedules = listOf(strictBedtime),
-                hasActiveNormalUnlock = true
-            )
-        )
-        assertTrue(strictDecision is PolicyDecision.HardBlock)
-        val block = strictDecision as PolicyDecision.HardBlock
-        assertEquals(BlockReason.SCHEDULE, block.reason)
-        assertTrue(block.strictMode)
-        assertEquals("Bedtime Lock", block.title)
-
-        val normalSchedule = strictBedtime.copy(strictMode = false)
         assertEquals(
             PolicyDecision.Allow,
             PolicyEvaluator.evaluate(
                 baseContext(
-                    nowDateTime = lateNight,
-                    schedules = listOf(normalSchedule),
-                    hasActiveNormalUnlock = true
+                    packageName = exemptRule.packageName,
+                    monitoredApps = mapOf(exemptRule.packageName to exemptRule),
+                    todayUsedMinutes = 90,
+                    todayOpenCount = 20
                 )
             )
         )
     }
 
     // -------------------------------------------------------------------------
-    // 4. Mihon Quick Block
+    // 3. Daily Time Limit & 5-Minute Temporary Access
     // -------------------------------------------------------------------------
 
     @Test
-    fun mihonQuickBlock_hardBlocksUnlessTemporarilyUnlocked() {
-        val mihonPkg = "app.mihon"
-        val mihonRule = monitoredApp(
-            packageName = mihonPkg,
+    fun dailyTimeLimit_blocksAtOrAboveQuota_andAllowsDuringActiveTempAccess() {
+        val mihon = guardedApp(
+            packageName = "app.mihon",
             displayName = "Mihon",
-            quickBlocked = true,
-            mindfulPauseEnabled = true
+            dailyTimeLimitMinutes = 60,
+            dailyOpenLimit = 10
         )
+        val apps = mapOf(mihon.packageName to mihon)
 
-        val blocked = PolicyEvaluator.evaluate(
+        // Under 60m -> BreathingPause
+        val below = PolicyEvaluator.evaluate(
+            baseContext(packageName = mihon.packageName, monitoredApps = apps, todayUsedMinutes = 59, todayOpenCount = 4)
+        )
+        assertTrue(below is PolicyDecision.BreathingPause)
+
+        // At 60m -> LimitReached(DAILY_TIME_LIMIT)
+        val atLimit = PolicyEvaluator.evaluate(
+            baseContext(packageName = mihon.packageName, monitoredApps = apps, todayUsedMinutes = 60, todayOpenCount = 4)
+        )
+        assertTrue(atLimit is PolicyDecision.LimitReached)
+        val limitDecision = atLimit as PolicyDecision.LimitReached
+        assertEquals(LimitReason.DAILY_TIME_LIMIT, limitDecision.reason)
+        assertEquals(60, limitDecision.todayUsedMinutes)
+        assertEquals(60, limitDecision.timeLimitMinutes)
+        assertEquals(4, limitDecision.todayOpenCount)
+        assertEquals(10, limitDecision.openLimit)
+
+        // Active 5-minute temporary access after 2-minute wait -> Allow
+        val tempAllowed = PolicyEvaluator.evaluate(
             baseContext(
-                packageName = mihonPkg,
-                monitoredApps = mapOf(mihonPkg to mihonRule),
-                hasActiveNormalUnlock = false
+                packageName = mihon.packageName,
+                monitoredApps = apps,
+                todayUsedMinutes = 65,
+                todayOpenCount = 12,
+                hasActiveTempAccess = true
             )
         )
-        assertTrue(blocked is PolicyDecision.HardBlock)
-        val hardBlock = blocked as PolicyDecision.HardBlock
-        assertEquals(BlockReason.QUICK_BLOCK, hardBlock.reason)
-        assertEquals("Mihon is Shielded", hardBlock.title)
-        assertFalse(hardBlock.strictMode)
+        assertEquals(PolicyDecision.Allow, tempAllowed)
+    }
 
-        val unlocked = PolicyEvaluator.evaluate(
+    @Test
+    fun dailyTimeLimit_stillBlocksEvenIfForegroundSessionWasApproved() {
+        // Simulates live 15s background check while user is inside an approved Instagram session and crosses 45m
+        val insta = guardedApp(
+            packageName = "com.instagram.android",
+            displayName = "Instagram",
+            dailyTimeLimitMinutes = 45,
+            dailyOpenLimit = 10
+        )
+        val decision = PolicyEvaluator.evaluate(
             baseContext(
-                packageName = mihonPkg,
-                monitoredApps = mapOf(mihonPkg to mihonRule),
-                hasActiveNormalUnlock = true
+                packageName = insta.packageName,
+                monitoredApps = mapOf(insta.packageName to insta),
+                todayUsedMinutes = 45,
+                todayOpenCount = 3,
+                isSessionApproved = true,
+                hasActiveTempAccess = false
             )
         )
-        assertEquals(PolicyDecision.Allow, unlocked)
+        assertTrue(decision is PolicyDecision.LimitReached)
+        assertEquals(LimitReason.DAILY_TIME_LIMIT, (decision as PolicyDecision.LimitReached).reason)
     }
 
     // -------------------------------------------------------------------------
-    // 5. Daily Time Limit
+    // 4. Daily Open Limit & Precedence
     // -------------------------------------------------------------------------
 
     @Test
-    fun dailyTimeLimit_blocksAtOrAboveQuota_andAllowsBelowOrWithNormalUnlock() {
-        val rule = monitoredApp(dailyTimeLimitMinutes = 30, mindfulPauseEnabled = false)
-        val apps = mapOf(rule.packageName to rule)
-
-        // Below quota -> Allow
-        assertEquals(
-            PolicyDecision.Allow,
-            PolicyEvaluator.evaluate(baseContext(monitoredApps = apps, todayUsedMinutes = 29))
+    fun dailyOpenLimit_blocksAtOrAboveQuota_andAllowsBelowOrWithTempAccess() {
+        val reddit = guardedApp(
+            packageName = "com.reddit.frontpage",
+            displayName = "Reddit",
+            dailyTimeLimitMinutes = 45,
+            dailyOpenLimit = 10
         )
+        val apps = mapOf(reddit.packageName to reddit)
 
-        // At quota -> HardBlock
-        val atLimit = PolicyEvaluator.evaluate(baseContext(monitoredApps = apps, todayUsedMinutes = 30))
-        assertTrue(atLimit is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.DAILY_TIME_LIMIT, (atLimit as PolicyDecision.HardBlock).reason)
-        assertFalse(atLimit.strictMode)
+        // 9 opens used (< 10) -> BreathingPause
+        val ninth = PolicyEvaluator.evaluate(
+            baseContext(packageName = reddit.packageName, monitoredApps = apps, todayUsedMinutes = 20, todayOpenCount = 9)
+        )
+        assertTrue(ninth is PolicyDecision.BreathingPause)
 
-        // Above quota with active normal unlock -> Allow
+        // 10 opens already used (>= 10) -> LimitReached(DAILY_OPEN_LIMIT)
+        val tenth = PolicyEvaluator.evaluate(
+            baseContext(packageName = reddit.packageName, monitoredApps = apps, todayUsedMinutes = 20, todayOpenCount = 10)
+        )
+        assertTrue(tenth is PolicyDecision.LimitReached)
+        val limitDecision = tenth as PolicyDecision.LimitReached
+        assertEquals(LimitReason.DAILY_OPEN_LIMIT, limitDecision.reason)
+        assertEquals(10, limitDecision.todayOpenCount)
+        assertEquals(10, limitDecision.openLimit)
+
+        // Temp access allows temporarily
         assertEquals(
             PolicyDecision.Allow,
             PolicyEvaluator.evaluate(
-                baseContext(monitoredApps = apps, todayUsedMinutes = 45, hasActiveNormalUnlock = true)
+                baseContext(
+                    packageName = reddit.packageName,
+                    monitoredApps = apps,
+                    todayUsedMinutes = 20,
+                    todayOpenCount = 11,
+                    hasActiveTempAccess = true
+                )
             )
         )
     }
 
-    // -------------------------------------------------------------------------
-    // 6. Daily Open Limit
-    // -------------------------------------------------------------------------
-
     @Test
-    fun dailyOpenLimit_blocksStrictlyAboveQuota_andAllowsAtQuotaOrWithNormalUnlock() {
-        val rule = monitoredApp(dailyOpenLimit = 5, mindfulPauseEnabled = false)
-        val apps = mapOf(rule.packageName to rule)
-
-        // Up to and including 5 opens -> Allow
-        assertEquals(
-            PolicyDecision.Allow,
-            PolicyEvaluator.evaluate(baseContext(monitoredApps = apps, todayOpenCount = 5))
-        )
-
-        // 6th open exceeds limit -> HardBlock
-        val overLimit = PolicyEvaluator.evaluate(baseContext(monitoredApps = apps, todayOpenCount = 6))
-        assertTrue(overLimit is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.DAILY_OPEN_LIMIT, (overLimit as PolicyDecision.HardBlock).reason)
-        assertFalse(overLimit.strictMode)
-
-        // With active normal unlock -> Allow
-        assertEquals(
-            PolicyDecision.Allow,
-            PolicyEvaluator.evaluate(
-                baseContext(monitoredApps = apps, todayOpenCount = 8, hasActiveNormalUnlock = true)
-            )
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // 7. Fast Awareness Pause & Cooldown
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun fastAwarenessPause_triggersDuringNormalHours_andRespectsCooldown() {
-        val rule = monitoredApp(
+    fun precedence_timeLimitBeatsOpenLimit_andZeroLimitsDisableChecks() {
+        val youtube = guardedApp(
             packageName = "com.google.android.youtube",
             displayName = "YouTube",
+            dailyTimeLimitMinutes = 45,
+            dailyOpenLimit = 10
+        )
+        val bothHit = PolicyEvaluator.evaluate(
+            baseContext(
+                packageName = youtube.packageName,
+                monitoredApps = mapOf(youtube.packageName to youtube),
+                todayUsedMinutes = 50,
+                todayOpenCount = 15
+            )
+        )
+        assertTrue(bothHit is PolicyDecision.LimitReached)
+        assertEquals(LimitReason.DAILY_TIME_LIMIT, (bothHit as PolicyDecision.LimitReached).reason)
+
+        // Unlimited (0m, 0 opens) with mindful pause disabled -> Allow
+        val unlimited = youtube.copy(
+            dailyTimeLimitMinutes = 0,
+            dailyOpenLimit = 0,
+            mindfulPauseEnabled = false
+        )
+        assertEquals(
+            PolicyDecision.Allow,
+            PolicyEvaluator.evaluate(
+                baseContext(
+                    packageName = unlimited.packageName,
+                    monitoredApps = mapOf(unlimited.packageName to unlimited),
+                    todayUsedMinutes = 500,
+                    todayOpenCount = 100
+                )
+            )
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Mindful Breathing Pause & Session Approval
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun breathingPause_triggersWhenUnapproved_andAllowsWhenSessionApprovedOrDisabled() {
+        val insta = guardedApp(
+            packageName = "com.instagram.android",
+            displayName = "Instagram",
+            dailyTimeLimitMinutes = 45,
+            dailyOpenLimit = 10,
             mindfulPauseEnabled = true
         )
-        val apps = mapOf(rule.packageName to rule)
+        val apps = mapOf(insta.packageName to insta)
 
-        // First open (todayOpenCount=0 coerces to 1)
         val pause = PolicyEvaluator.evaluate(
             baseContext(
-                packageName = rule.packageName,
+                packageName = insta.packageName,
                 monitoredApps = apps,
-                todayOpenCount = 0,
-                todayUsedMinutes = 12,
-                hasPauseCooldown = false
+                todayUsedMinutes = 18,
+                todayOpenCount = 4,
+                isSessionApproved = false
             )
         )
-        assertTrue(pause is PolicyDecision.FastAwarenessPause)
-        val pauseDecision = pause as PolicyDecision.FastAwarenessPause
-        assertEquals(rule.packageName, pauseDecision.packageName)
-        assertEquals("YouTube", pauseDecision.appName)
-        assertEquals(1, pauseDecision.todayOpenCount)
-        assertEquals(12, pauseDecision.todayUsedMinutes)
+        assertTrue(pause is PolicyDecision.BreathingPause)
+        val bp = pause as PolicyDecision.BreathingPause
+        assertEquals("com.instagram.android", bp.packageName)
+        assertEquals("Instagram", bp.appName)
+        assertEquals(4, bp.todayOpenCount)
+        assertEquals(10, bp.openLimit)
+        assertEquals(18, bp.todayUsedMinutes)
+        assertEquals(45, bp.timeLimitMinutes)
 
-        // Cooldown active -> Allow without re-triggering pause
+        // Approved foreground visit -> Allow
         assertEquals(
             PolicyDecision.Allow,
             PolicyEvaluator.evaluate(
                 baseContext(
-                    packageName = rule.packageName,
+                    packageName = insta.packageName,
                     monitoredApps = apps,
-                    todayOpenCount = 3,
-                    todayUsedMinutes = 12,
-                    hasPauseCooldown = true
+                    todayUsedMinutes = 18,
+                    todayOpenCount = 4,
+                    isSessionApproved = true
                 )
             )
         )
 
-        // Mindful pause disabled -> Allow
+        // Breathing pause disabled -> Allow
         assertEquals(
             PolicyDecision.Allow,
             PolicyEvaluator.evaluate(
                 baseContext(
-                    packageName = rule.packageName,
-                    monitoredApps = mapOf(rule.packageName to rule.copy(mindfulPauseEnabled = false)),
-                    hasPauseCooldown = false
+                    packageName = insta.packageName,
+                    monitoredApps = mapOf(insta.packageName to insta.copy(mindfulPauseEnabled = false)),
+                    todayUsedMinutes = 18,
+                    todayOpenCount = 4,
+                    isSessionApproved = false
                 )
             )
         )
     }
 
     // -------------------------------------------------------------------------
-    // 8. Strict Mode Settings Tamper Guard
+    // 6. RuntimeSessionState: Session Approval, 5-Min Temp Access & Open Tracking
     // -------------------------------------------------------------------------
 
     @Test
-    fun strictTamperGuard_blocksBePresentAppInfoAccessibilityAndUninstall_allowsNormalWifiSettings() {
-        val strictSession = FocusSessionEntity(
-            id = 77L,
-            label = "Strict Exam Prep",
-            startTimeMillis = baseNowMillis - 60_000L,
-            plannedEndTimeMillis = baseNowMillis + 1_800_000L,
-            strictMode = true,
-            status = FocusSessionEntity.STATUS_ACTIVE
-        )
+    fun runtimeSessionState_tracksApprovedSessionsTempAccessExpiryAndDailyOpens() {
+        val pkg = "com.instagram.android"
 
-        // 1. BePresent App Info in Settings -> BLOCKED
-        val appInfoDecision = PolicyEvaluator.evaluate(
-            baseContext(
-                packageName = "com.android.settings",
-                activeFocusSession = strictSession,
-                visibleWindowTextLower = "app info bepresent local force stop notifications"
-            )
-        )
-        assertTrue(appInfoDecision is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.STRICT_TAMPER_GUARD, (appInfoDecision as PolicyDecision.HardBlock).reason)
-        assertTrue(appInfoDecision.strictMode)
-        assertEquals(77L, appInfoDecision.focusSessionId)
+        // Guard running state
+        assertFalse(RuntimeSessionState.isGuardRunning.value)
+        RuntimeSessionState.setGuardRunning(true)
+        assertTrue(RuntimeSessionState.isGuardRunning.value)
 
-        // 2. Samsung Settings -> Accessibility -> Installed apps -> BLOCKED
-        val accessibilityDecision = PolicyEvaluator.evaluate(
-            baseContext(
-                packageName = "com.samsung.android.settings",
-                activeFocusSession = strictSession,
-                visibleWindowTextLower = "accessibility installed apps services"
-            )
-        )
-        assertTrue(accessibilityDecision is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.STRICT_TAMPER_GUARD, (accessibilityDecision as PolicyDecision.HardBlock).reason)
+        // Approved session lifecycle
+        assertFalse(RuntimeSessionState.isSessionApproved(pkg))
+        RuntimeSessionState.approveActiveSession(pkg)
+        assertTrue(RuntimeSessionState.isSessionApproved(pkg))
+        RuntimeSessionState.clearApprovedSession(pkg)
+        assertFalse(RuntimeSessionState.isSessionApproved(pkg))
 
-        // 3. Package Installer uninstalling BePresent -> BLOCKED
-        val uninstallDecision = PolicyEvaluator.evaluate(
-            baseContext(
-                packageName = "com.google.android.packageinstaller",
-                activeFocusSession = strictSession,
-                visibleWindowTextLower = "do you want to uninstall bepresent local?"
-            )
-        )
-        assertTrue(uninstallDecision is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.STRICT_TAMPER_GUARD, (uninstallDecision as PolicyDecision.HardBlock).reason)
+        RuntimeSessionState.approveActiveSession(pkg)
+        RuntimeSessionState.approveActiveSession("app.mihon")
+        RuntimeSessionState.clearAllApprovedSessions()
+        assertFalse(RuntimeSessionState.isSessionApproved(pkg))
+        assertFalse(RuntimeSessionState.isSessionApproved("app.mihon"))
 
-        // 4. Normal Wi-Fi Settings -> ALLOWED
-        val wifiDecision = PolicyEvaluator.evaluate(
-            baseContext(
-                packageName = "com.android.settings",
-                activeFocusSession = strictSession,
-                visibleWindowTextLower = "connections wi-fi home_5g bluetooth airplane mode"
-            )
-        )
-        assertEquals(PolicyDecision.Allow, wifiDecision)
+        // 5-minute temporary access expiry
+        RuntimeSessionState.grantTempAccess(pkg, minutes = 5)
+        val expiry = RuntimeSessionState.tempAccessExpiryMillis(pkg)
+        assertNotNull(expiry)
+        assertTrue(RuntimeSessionState.hasActiveTempAccess(pkg, nowMillis = expiry!! - 1_000L))
+        assertFalse(RuntimeSessionState.hasActiveTempAccess(pkg, nowMillis = expiry + 1L))
+        assertNull(RuntimeSessionState.tempAccessExpiryMillis(pkg))
 
-        // 5. Normal Display / Sound Settings -> ALLOWED
-        val displayDecision = PolicyEvaluator.evaluate(
-            baseContext(
-                packageName = "com.samsung.android.settings",
-                activeFocusSession = strictSession,
-                visibleWindowTextLower = "display brightness adaptive motion smoothness dark mode"
-            )
-        )
-        assertEquals(PolicyDecision.Allow, displayDecision)
-    }
-
-    @Test
-    fun strictTamperGuard_alsoActivatesFromStrictSchedule_andIsInactiveDuringNormalFocus() {
-        val strictSchedule = ScheduleEntity(
-            id = 5L,
-            name = "Strict Night",
-            startHour = 22,
-            startMinute = 0,
-            endHour = 6,
-            endMinute = 0,
-            daysOfWeekMask = 0b1111111,
-            strictMode = true,
-            enabled = true
-        )
-        val night = LocalDateTime.of(2025, 6, 16, 23, 0)
-
-        assertNotNull(PolicyEvaluator.activeStrictSource(baseNowMillis, night, null, listOf(strictSchedule)))
-
-        val scheduleTamper = PolicyEvaluator.evaluate(
-            baseContext(
-                packageName = "com.android.settings",
-                nowDateTime = night,
-                schedules = listOf(strictSchedule),
-                visibleWindowTextLower = "bepresent local device admin deactivate"
-            )
-        )
-        assertTrue(scheduleTamper is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.STRICT_TAMPER_GUARD, (scheduleTamper as PolicyDecision.HardBlock).reason)
-
-        // Normal (non-strict) focus session should NOT trigger tamper guard
-        val normalSession = FocusSessionEntity(
-            id = 8L,
-            label = "Gentle Focus",
-            startTimeMillis = baseNowMillis - 60_000L,
-            plannedEndTimeMillis = baseNowMillis + 600_000L,
-            strictMode = false,
-            status = FocusSessionEntity.STATUS_ACTIVE
-        )
-        assertNull(PolicyEvaluator.activeStrictSource(baseNowMillis, mondayNoon, normalSession, emptyList()))
-        assertEquals(
-            PolicyDecision.Allow,
-            PolicyEvaluator.evaluate(
-                baseContext(
-                    packageName = "com.android.settings",
-                    activeFocusSession = normalSession,
-                    visibleWindowTextLower = "app info bepresent local uninstall"
-                )
-            )
-        )
-    }
-
-    @Test
-    fun precedence_focusSessionOverridesQuickBlockAndLimits() {
-        val rule = monitoredApp(
-            quickBlocked = true,
-            dailyTimeLimitMinutes = 10,
-            dailyOpenLimit = 1,
-            mindfulPauseEnabled = true
-        )
-        val session = FocusSessionEntity(
-            id = 50L,
-            label = "Priority Check",
-            startTimeMillis = baseNowMillis - 10_000L,
-            plannedEndTimeMillis = baseNowMillis + 600_000L,
-            strictMode = false,
-            status = FocusSessionEntity.STATUS_ACTIVE
-        )
-
-        val decision = PolicyEvaluator.evaluate(
-            baseContext(
-                monitoredApps = mapOf(rule.packageName to rule),
-                activeFocusSession = session,
-                todayUsedMinutes = 90,
-                todayOpenCount = 20
-            )
-        )
-        assertTrue(decision is PolicyDecision.HardBlock)
-        assertEquals(BlockReason.FOCUS_SESSION, (decision as PolicyDecision.HardBlock).reason)
+        // Daily local open counter resets cleanly on new dateKey
+        assertEquals(0, RuntimeSessionState.getLocalOpenCount(pkg, "2026-12-22"))
+        RuntimeSessionState.recordLocalOpen(pkg, "2026-12-22")
+        RuntimeSessionState.recordLocalOpen(pkg, "2026-12-22")
+        assertEquals(2, RuntimeSessionState.getLocalOpenCount(pkg, "2026-12-22"))
+        assertEquals(0, RuntimeSessionState.getLocalOpenCount(pkg, "2026-12-23"))
     }
 }

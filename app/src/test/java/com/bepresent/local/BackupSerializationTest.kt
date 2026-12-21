@@ -31,20 +31,23 @@ class BackupSerializationTest {
         exportedAtMillis = 1_750_123_456_789L,
         settings = UserSettings(
             onboardingCompleted = true,
+            defaultsSeededV2 = true,
             dailyGoalMinutes = 120,
             baselineDailyMinutes = 300,
             themeMode = ThemeMode.LIGHT.name,
+            pauseBreathCycles = 10,
+            pauseCycleSeconds = 6,
+            tempAccessWaitSeconds = 180,
+            tempAccessGrantMinutes = 10,
+            pauseDurationSeconds = 60,
+            pauseCooldownSeconds = 120,
             reelsBlockerEnabled = false,
             shortsBlockerEnabled = true,
             eveningRecapEnabled = false,
             eveningRecapHour = 22,
             eveningRecapMinute = 15,
             normalUnlockDelaySeconds = 30,
-            pauseDurationSeconds = 60,
-            pauseBreathCycles = 10,
-            pauseCycleSeconds = 6,
-            pauseCooldownSeconds = 120,
-            strictDeviceAdminGuard = true,
+            strictDeviceAdminGuard = false,
             mihonDetectedPackage = "app.mihon"
         ),
         monitoredApps = listOf(
@@ -190,6 +193,9 @@ class BackupSerializationTest {
         assertTrue(encoded.contains("\"mihonDetectedPackage\": \"app.mihon\""))
         assertTrue(encoded.contains("\"pauseBreathCycles\": 10"))
         assertTrue(encoded.contains("\"pauseCycleSeconds\": 6"))
+        assertTrue(encoded.contains("\"tempAccessWaitSeconds\": 180"))
+        assertTrue(encoded.contains("\"tempAccessGrantMinutes\": 10"))
+        assertTrue(encoded.contains("\"defaultsSeededV2\": true"))
         assertTrue(encoded.contains("\"Bedtime Wind-down\""))
 
         val decoded = json.decodeFromString<LocalBackupPayload>(encoded)
@@ -197,6 +203,9 @@ class BackupSerializationTest {
         assertEquals(10, decoded.settings.pauseBreathCycles)
         assertEquals(6, decoded.settings.pauseCycleSeconds)
         assertEquals(60, decoded.settings.pauseDurationSeconds)
+        assertEquals(180, decoded.settings.tempAccessWaitSeconds)
+        assertEquals(10, decoded.settings.tempAccessGrantMinutes)
+        assertTrue(decoded.settings.defaultsSeededV2)
         assertEquals(ThemeMode.LIGHT, decoded.settings.resolvedThemeMode())
         assertEquals(setOf("app.mihon", "com.instagram.android"), decoded.schedules[1].targetPackages())
         assertEquals(setOf("com.google.android.youtube"), decoded.focusSessions[1].targetPackages())
@@ -222,12 +231,16 @@ class BackupSerializationTest {
         assertTrue(encoded.contains("\"themeMode\": \"OLED_DARK\""))
         assertTrue(encoded.contains("\"pauseBreathCycles\": 8"))
         assertTrue(encoded.contains("\"pauseCycleSeconds\": 8"))
+        assertTrue(encoded.contains("\"tempAccessWaitSeconds\": 120"))
+        assertTrue(encoded.contains("\"tempAccessGrantMinutes\": 5"))
         assertTrue(encoded.contains("\"pauseDurationSeconds\": 64"))
 
         val decoded = json.decodeFromString<LocalBackupPayload>(encoded)
         assertEquals(minimal, decoded)
         assertEquals(8, decoded.settings.pauseBreathCycles)
         assertEquals(8, decoded.settings.pauseCycleSeconds)
+        assertEquals(120, decoded.settings.tempAccessWaitSeconds)
+        assertEquals(5, decoded.settings.tempAccessGrantMinutes)
         assertEquals(64, decoded.settings.pauseDurationSeconds)
         assertEquals(ThemeMode.OLED_DARK, decoded.settings.resolvedThemeMode())
     }
@@ -258,9 +271,11 @@ class BackupSerializationTest {
         assertEquals(2, decoded.schemaVersion)
         assertTrue(decoded.settings.onboardingCompleted)
         assertEquals(90, decoded.settings.dailyGoalMinutes)
-        // Legacy backups omitting breathing fields default to 8 cycles x 8s (64s)
+        // Legacy backups omitting v2 fields default safely (8x8s breathing, 120s wait -> 5m access)
         assertEquals(8, decoded.settings.pauseBreathCycles)
         assertEquals(8, decoded.settings.pauseCycleSeconds)
+        assertEquals(120, decoded.settings.tempAccessWaitSeconds)
+        assertEquals(5, decoded.settings.tempAccessGrantMinutes)
         assertEquals(64, decoded.settings.pauseDurationSeconds)
         // Unknown theme string gracefully falls back to OLED_DARK
         assertEquals(ThemeMode.OLED_DARK, decoded.settings.resolvedThemeMode())
