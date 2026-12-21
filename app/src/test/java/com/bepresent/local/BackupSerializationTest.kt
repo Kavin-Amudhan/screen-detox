@@ -40,7 +40,9 @@ class BackupSerializationTest {
             eveningRecapHour = 22,
             eveningRecapMinute = 15,
             normalUnlockDelaySeconds = 30,
-            pauseDurationSeconds = 8,
+            pauseDurationSeconds = 60,
+            pauseBreathCycles = 10,
+            pauseCycleSeconds = 6,
             pauseCooldownSeconds = 120,
             strictDeviceAdminGuard = true,
             mihonDetectedPackage = "app.mihon"
@@ -186,10 +188,15 @@ class BackupSerializationTest {
         val encoded = json.encodeToString(original)
         assertTrue(encoded.contains("\"schemaVersion\": 1"))
         assertTrue(encoded.contains("\"mihonDetectedPackage\": \"app.mihon\""))
+        assertTrue(encoded.contains("\"pauseBreathCycles\": 10"))
+        assertTrue(encoded.contains("\"pauseCycleSeconds\": 6"))
         assertTrue(encoded.contains("\"Bedtime Wind-down\""))
 
         val decoded = json.decodeFromString<LocalBackupPayload>(encoded)
         assertEquals(original, decoded)
+        assertEquals(10, decoded.settings.pauseBreathCycles)
+        assertEquals(6, decoded.settings.pauseCycleSeconds)
+        assertEquals(60, decoded.settings.pauseDurationSeconds)
         assertEquals(ThemeMode.LIGHT, decoded.settings.resolvedThemeMode())
         assertEquals(setOf("app.mihon", "com.instagram.android"), decoded.schedules[1].targetPackages())
         assertEquals(setOf("com.google.android.youtube"), decoded.focusSessions[1].targetPackages())
@@ -213,9 +220,15 @@ class BackupSerializationTest {
         // encodeDefaults = true ensures default settings fields are serialized
         assertTrue(encoded.contains("\"dailyGoalMinutes\": 150"))
         assertTrue(encoded.contains("\"themeMode\": \"OLED_DARK\""))
+        assertTrue(encoded.contains("\"pauseBreathCycles\": 8"))
+        assertTrue(encoded.contains("\"pauseCycleSeconds\": 8"))
+        assertTrue(encoded.contains("\"pauseDurationSeconds\": 64"))
 
         val decoded = json.decodeFromString<LocalBackupPayload>(encoded)
         assertEquals(minimal, decoded)
+        assertEquals(8, decoded.settings.pauseBreathCycles)
+        assertEquals(8, decoded.settings.pauseCycleSeconds)
+        assertEquals(64, decoded.settings.pauseDurationSeconds)
         assertEquals(ThemeMode.OLED_DARK, decoded.settings.resolvedThemeMode())
     }
 
@@ -245,6 +258,10 @@ class BackupSerializationTest {
         assertEquals(2, decoded.schemaVersion)
         assertTrue(decoded.settings.onboardingCompleted)
         assertEquals(90, decoded.settings.dailyGoalMinutes)
+        // Legacy backups omitting breathing fields default to 8 cycles x 8s (64s)
+        assertEquals(8, decoded.settings.pauseBreathCycles)
+        assertEquals(8, decoded.settings.pauseCycleSeconds)
+        assertEquals(64, decoded.settings.pauseDurationSeconds)
         // Unknown theme string gracefully falls back to OLED_DARK
         assertEquals(ThemeMode.OLED_DARK, decoded.settings.resolvedThemeMode())
     }

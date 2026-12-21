@@ -10,12 +10,12 @@ A 100% local, privacy-first native Android screen-detox app built with Kotlin an
 
 ## Key Features
 
-- **Present Score & Streaks**: Live daily Present Score (0–100) rendered in a Calm OLED Dark progress orb, daily goal tracking, and consecutive-day streaks.
+- **Present Score & Streaks**: Live daily Present Score (0–100) rendered in a Warm Obsidian OLED presence ring, daily goal tracking, and consecutive-day streaks.
 - **Focus Sessions & Toggleable Strict Mode**:
   - Normal focus sessions with configurable temporary-unlock delay.
   - Strict Mode sessions with Settings tamper guard, optional Device Admin uninstall protection, and a high-friction emergency escape hatch (uninterrupted 2-minute wait + manual verbatim phrase entry).
 - **Quick Shields & Short-Form Blockers**: One-tap Mihon Quick Block, Instagram Reels Blocker, and YouTube Shorts Blocker.
-- **Per-App Limits & Fast Awareness Pause**: Daily time limits, daily open limits, continuous doomscrolling nudges, and a 5-second breathing pause before opening distracting apps.
+- **Per-App Limits & Mindful Breathing Pause**: Daily time limits, daily open limits, continuous doomscrolling nudges, and a configurable 8-cycle × 8-second guided inhale/exhale breathing pause with subtle haptics before opening distracting apps.
 - **Recurring Schedules**: Day-of-week schedules with overnight wrap-around support (e.g., Bedtime 22:30–07:00).
 - **Insights & Glance Home-Screen Widget**: Today / 7-day / 30-day usage trends, hourly breakdown, and an OLED Jetpack Glance home-screen widget with 1-tap Focus launch.
 - **Samsung One UI Ready**: Built-in permissions and battery-optimization health checks.
