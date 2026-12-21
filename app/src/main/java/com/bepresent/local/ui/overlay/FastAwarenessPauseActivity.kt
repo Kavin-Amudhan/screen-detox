@@ -1,21 +1,27 @@
 package com.bepresent.local.ui.overlay
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +32,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,11 +44,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.SelfImprovement
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,19 +55,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -72,23 +81,40 @@ import com.bepresent.local.BePresentApp
 import com.bepresent.local.data.db.PauseEventEntity
 import com.bepresent.local.data.prefs.ThemeMode
 import com.bepresent.local.engine.RuntimeSessionState
+import com.bepresent.local.ui.components.AppIconBadge
+import com.bepresent.local.ui.components.PrimaryPillButton
+import com.bepresent.local.ui.components.formatMinutes
 import com.bepresent.local.ui.theme.BePresentTheme
 import com.bepresent.local.ui.theme.OledColors
+import com.bepresent.local.ui.theme.tabular
 import com.bepresent.local.widget.BePresentWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+private const val DEFAULT_PAUSE_CYCLES = 8
+private const val DEFAULT_PAUSE_CYCLE_SECONDS = 8
+
+private enum class BreathPhase {
+    INHALE,
+    EXHALE,
+    COMPLETE
+}
 
 private data class FastPausePayload(
     val packageName: String,
     val appName: String,
+    val appIcon: Drawable?,
     val todayOpens: Int,
     val todayUsedMinutes: Int,
-    val pauseSeconds: Int,
+    val pauseCycles: Int,
+    val pauseCycleSeconds: Int,
     val cooldownSeconds: Int,
     val launchNonce: Long
 )
@@ -101,6 +127,8 @@ class FastAwarenessPauseActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep the display awake throughout the full 8 x 8s mindful breathing session
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -132,17 +160,32 @@ class FastAwarenessPauseActivity : ComponentActivity() {
         val appName = rawName.ifBlank {
             pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }.ifBlank { "this app" }
         }
-        val opens = (intent?.getIntExtra(OverlayIntentContract.EXTRA_TODAY_OPENS, 1) ?: 1).coerceAtLeast(1)
-        val usedMinutes = (intent?.getIntExtra(OverlayIntentContract.EXTRA_TODAY_USED_MINUTES, 0) ?: 0).coerceAtLeast(0)
-        val pauseSeconds = (intent?.getIntExtra(OverlayIntentContract.EXTRA_PAUSE_SECONDS, 5) ?: 5).coerceIn(1, 30)
-        val cooldownSeconds = (intent?.getIntExtra(OverlayIntentContract.EXTRA_PAUSE_COOLDOWN_SECONDS, 90) ?: 90).coerceAtLeast(15)
+        val appIcon = if (pkg.isNotBlank()) {
+            runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull()
+        } else {
+            null
+        }
+        val opens = (intent?.getIntExtra(OverlayIntentContract.EXTRA_TODAY_OPENS, 1) ?: 1)
+            .coerceAtLeast(1)
+        val usedMinutes = (intent?.getIntExtra(OverlayIntentContract.EXTRA_TODAY_USED_MINUTES, 0) ?: 0)
+            .coerceAtLeast(0)
+        val cycles = (intent?.getIntExtra(OverlayIntentContract.EXTRA_PAUSE_CYCLES, DEFAULT_PAUSE_CYCLES)
+            ?: DEFAULT_PAUSE_CYCLES).coerceIn(1, 20)
+        val cycleSeconds = (intent?.getIntExtra(
+            OverlayIntentContract.EXTRA_PAUSE_CYCLE_SECONDS,
+            DEFAULT_PAUSE_CYCLE_SECONDS
+        ) ?: DEFAULT_PAUSE_CYCLE_SECONDS).coerceIn(2, 30)
+        val cooldownSeconds = (intent?.getIntExtra(OverlayIntentContract.EXTRA_PAUSE_COOLDOWN_SECONDS, 90) ?: 90)
+            .coerceAtLeast(15)
 
         return FastPausePayload(
             packageName = pkg,
             appName = appName,
+            appIcon = appIcon,
             todayOpens = opens,
             todayUsedMinutes = usedMinutes,
-            pauseSeconds = pauseSeconds,
+            pauseCycles = cycles,
+            pauseCycleSeconds = cycleSeconds,
             cooldownSeconds = cooldownSeconds,
             launchNonce = System.nanoTime()
         )
@@ -208,53 +251,83 @@ private fun FastAwarenessPauseScreen(
         onStayPresent()
     }
 
-    var remainingSeconds by remember(payload.launchNonce) { mutableIntStateOf(payload.pauseSeconds) }
-    var elapsedMillis by remember(payload.launchNonce) { mutableLongStateOf(0L) }
-    val totalDurationMillis = remember(payload.pauseSeconds) { payload.pauseSeconds * 1000L }
+    val context = LocalContext.current
+    val view = LocalView.current
 
-    LaunchedEffect(payload.launchNonce, payload.pauseSeconds) {
-        val startMillis = System.currentTimeMillis()
+    val totalCycles = payload.pauseCycles
+    val cycleSeconds = payload.pauseCycleSeconds
+    val cycleDurationMs = remember(cycleSeconds) { cycleSeconds * 1000L }
+    val totalDurationMs = remember(totalCycles, cycleDurationMs) { totalCycles * cycleDurationMs }
+
+    var elapsedTotalMs by remember(payload.launchNonce) { mutableLongStateOf(0L) }
+
+    // VSYNC-aligned continuous clock for silky 90Hz Super AMOLED petal expansion/contraction
+    LaunchedEffect(payload.launchNonce, totalDurationMs) {
+        val startElapsedMs = SystemClock.elapsedRealtime()
         while (true) {
-            val elapsed = (System.currentTimeMillis() - startMillis).coerceAtMost(totalDurationMillis)
-            elapsedMillis = elapsed
-            val left = ((totalDurationMillis - elapsed + 999L) / 1000L).toInt().coerceAtLeast(0)
-            remainingSeconds = left
-            if (elapsed >= totalDurationMillis) {
-                remainingSeconds = 0
-                break
+            withFrameMillis {
+                elapsedTotalMs = (SystemClock.elapsedRealtime() - startElapsedMs).coerceAtMost(totalDurationMs)
             }
-            delay(40L)
+            if (elapsedTotalMs >= totalDurationMs) break
         }
     }
 
-    val isUnlocked = remainingSeconds == 0
-    val progress = (elapsedMillis.toFloat() / totalDurationMillis.toFloat()).coerceIn(0f, 1f)
-    val smoothProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = tween(durationMillis = 120, easing = LinearEasing),
-        label = "pauseRingProgress"
-    )
+    val isCompleted = elapsedTotalMs >= totalDurationMs
+    val completedCyclesCount = if (isCompleted) {
+        totalCycles
+    } else {
+        (elapsedTotalMs / cycleDurationMs).toInt().coerceIn(0, totalCycles)
+    }
+    val currentCycleIndex = if (isCompleted) {
+        totalCycles - 1
+    } else {
+        completedCyclesCount.coerceIn(0, totalCycles - 1)
+    }
+    val elapsedInCycleMs = if (isCompleted) cycleDurationMs else elapsedTotalMs % cycleDurationMs
+    val cycleFraction = (elapsedInCycleMs.toFloat() / cycleDurationMs.toFloat()).coerceIn(0f, 1f)
 
-    val breathPhaseLabel = remember(remainingSeconds, payload.pauseSeconds) {
-        when {
-            remainingSeconds == 0 -> "Mindful choice"
-            remainingSeconds > payload.pauseSeconds / 2 -> "Breathe in..."
-            else -> "Breathe out..."
+    val phase = when {
+        isCompleted -> BreathPhase.COMPLETE
+        cycleFraction < 0.5f -> BreathPhase.INHALE
+        else -> BreathPhase.EXHALE
+    }
+
+    // Smooth sinusoidal expansion during first half (4s inhale) and contraction during second half (4s exhale)
+    val breathOpenness = when (phase) {
+        BreathPhase.INHALE -> {
+            val t = (cycleFraction / 0.5f).coerceIn(0f, 1f)
+            (0.5 - 0.5 * cos(t * PI)).toFloat()
+        }
+        BreathPhase.EXHALE -> {
+            val t = ((cycleFraction - 0.5f) / 0.5f).coerceIn(0f, 1f)
+            (0.5 + 0.5 * cos(t * PI)).toFloat()
+        }
+        BreathPhase.COMPLETE -> 0.28f
+    }
+
+    // Resets cleanly 8..7..6..5..4..3..2..1 for each of the 8 breaths
+    val cycleSecondsRemaining = if (isCompleted) {
+        0
+    } else {
+        ((cycleDurationMs - elapsedInCycleMs + 999L) / 1000L).toInt().coerceIn(1, cycleSeconds)
+    }
+
+    // Gentle haptic pulse on every Breathe in / Breathe out transition (and completion)
+    LaunchedEffect(payload.launchNonce, currentCycleIndex, phase) {
+        when (phase) {
+            BreathPhase.INHALE -> triggerSubtleHaptic(context, view, durationMs = 18L, amplitude = 58)
+            BreathPhase.EXHALE -> triggerSubtleHaptic(context, view, durationMs = 16L, amplitude = 48)
+            BreathPhase.COMPLETE -> triggerSubtleHaptic(context, view, durationMs = 28L, amplitude = 82)
         }
     }
+
+    val breathsRemaining = (totalCycles - completedCyclesCount).coerceAtLeast(0)
+    val opensText = if (payload.todayOpens == 1) "1 open today" else "${payload.todayOpens} opens today"
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        OledColors.PureBlack,
-                        OledColors.MidnightBg,
-                        OledColors.PureBlack
-                    )
-                )
-            )
+            .background(OledColors.PureBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp)
@@ -264,158 +337,142 @@ private fun FastAwarenessPauseScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top subtle badge + live usage stats pill
+            // Quiet editorial top header: real app icon + app name + subtle tabular stats
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = 12.dp)
+                modifier = Modifier.padding(top = 18.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = OledColors.CardSurface,
-                    border = BorderStroke(1.dp, OledColors.BorderSubtle)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SelfImprovement,
-                            contentDescription = null,
-                            tint = OledColors.AuraCyan,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "BePresent Pause",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = OledColors.TextSecondary,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
+                AppIconBadge(
+                    icon = payload.appIcon,
+                    appName = payload.appName,
+                    size = 46.dp
+                )
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "Pause before ${payload.appName}",
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = payload.appName,
+                    style = MaterialTheme.typography.titleLarge,
                     color = OledColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center
                 )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Live stats pill: "Opened Xx today • Xm used"
-                Surface(
-                    shape = CircleShape,
-                    color = OledColors.ElevatedSurface,
-                    border = BorderStroke(1.dp, OledColors.AuraCyan.copy(alpha = 0.28f))
-                ) {
-                    Text(
-                        text = "Opened ${payload.todayOpens}x today • ${formatPauseMinutes(payload.todayUsedMinutes)} used",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = OledColors.AuraCyan,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "$opensText · ${formatMinutes(payload.todayUsedMinutes)}",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = OledColors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
             }
 
-            // Centerpiece animated 5-second breathing circle
+            // Centerpiece: Organic botanical petal halo + 8-second cycle timer + 8 progress dots
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                BreathingCountdownOrb(
-                    remainingSeconds = remainingSeconds,
-                    progress = smoothProgress,
-                    isUnlocked = isUnlocked
+                BotanicalBreathingHalo(
+                    breathOpenness = breathOpenness,
+                    cycleFraction = if (isCompleted) 1f else cycleFraction,
+                    secondsRemaining = cycleSecondsRemaining,
+                    isCompleted = isCompleted
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(26.dp))
 
                 AnimatedContent(
-                    targetState = breathPhaseLabel,
-                    transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
-                    label = "breathLabel"
-                ) { label ->
+                    targetState = phase,
+                    transitionSpec = {
+                        fadeIn(tween(340, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(260, easing = FastOutSlowInEasing))
+                    },
+                    label = "breathPrompt"
+                ) { activePhase ->
+                    val promptText = when (activePhase) {
+                        BreathPhase.INHALE -> "Breathe in"
+                        BreathPhase.EXHALE -> "Breathe out"
+                        BreathPhase.COMPLETE -> "Pause complete"
+                    }
                     Text(
-                        text = label,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (isUnlocked) OledColors.AuraCyan else OledColors.TextSecondary,
-                        fontWeight = FontWeight.Medium
+                        text = promptText,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = if (activePhase == BreathPhase.COMPLETE) {
+                            OledColors.AuraCyan
+                        } else {
+                            OledColors.TextPrimary
+                        },
+                        fontWeight = FontWeight.Normal,
+                        textAlign = TextAlign.Center
                     )
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = if (isUnlocked) {
-                        "Do you still want to open ${payload.appName}?"
+                    text = if (isCompleted) {
+                        "$totalCycles breaths completed"
                     } else {
-                        "Take one slow breath before deciding."
+                        "Breath ${currentCycleIndex + 1} of $totalCycles"
                     },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = OledColors.TextSecondary.copy(alpha = 0.85f),
-                    textAlign = TextAlign.Center
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = OledColors.TextSecondary,
+                    letterSpacing = 0.2.sp
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                BreathCycleDots(
+                    totalCycles = totalCycles,
+                    completedCycles = completedCyclesCount,
+                    activeCycleIndex = currentCycleIndex,
+                    isCompleted = isCompleted,
+                    breathOpenness = breathOpenness
                 )
             }
 
-            // Bottom action buttons
+            // Bottom tactile controls: Ivory Stay Present CTA + quiet Continue action
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Button(
-                    onClick = onStayPresent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = OledColors.AuraCyan,
-                        contentColor = OledColors.PureBlack
-                    )
-                ) {
-                    Text(
-                        text = "Stay Present",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                PrimaryPillButton(
+                    text = "Stay Present",
+                    onClick = onStayPresent
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                val continueLabel = if (isCompleted) {
+                    "Continue to ${payload.appName}"
+                } else {
+                    val unit = if (breathsRemaining == 1) "breath" else "breaths"
+                    "Continue to ${payload.appName} · $breathsRemaining $unit left"
+                }
+
                 OutlinedButton(
                     onClick = onContinue,
-                    enabled = isUnlocked,
+                    enabled = isCompleted,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(18.dp),
+                        .height(50.dp),
+                    shape = CircleShape,
                     border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isUnlocked) {
-                            OledColors.BorderSubtle
-                        } else {
-                            OledColors.BorderSubtle.copy(alpha = 0.4f)
-                        }
+                        width = 0.5.dp,
+                        color = if (isCompleted) OledColors.BorderSubtle else Color.Transparent
                     ),
                     colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (isCompleted) OledColors.CardSurface else Color.Transparent,
                         contentColor = OledColors.TextPrimary,
-                        disabledContentColor = OledColors.TextSecondary.copy(alpha = 0.45f)
-                    )
+                        disabledContainerColor = Color.Transparent,
+                        disabledContentColor = OledColors.TextTertiary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
                 ) {
                     Text(
-                        text = if (isUnlocked) {
-                            "Continue to ${payload.appName}"
-                        } else {
-                            "Continue to ${payload.appName} (${remainingSeconds}s)"
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium
+                        text = continueLabel,
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        fontWeight = if (isCompleted) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1
                     )
                 }
             }
@@ -424,48 +481,30 @@ private fun FastAwarenessPauseScreen(
 }
 
 @Composable
-private fun BreathingCountdownOrb(
-    remainingSeconds: Int,
-    progress: Float,
-    isUnlocked: Boolean
+private fun BotanicalBreathingHalo(
+    breathOpenness: Float,
+    cycleFraction: Float,
+    secondsRemaining: Int,
+    isCompleted: Boolean
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "breathingTransition")
-    val breathScale by infiniteTransition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breathScale"
-    )
-
-    val outerGlowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.42f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "outerGlowAlpha"
-    )
-
     Box(
-        modifier = Modifier.size(236.dp),
+        modifier = Modifier.size(264.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val maxRadius = size.minDimension / 2f
+            val minDim = size.minDimension
+            if (minDim <= 0f) return@Canvas
 
-            // Ambient radial OLED aura
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val maxRadius = minDim / 2f
+
+            // 1. Subtle atmospheric obsidian luminance behind the petals
+            val ambientAlpha = 0.04f + 0.09f * breathOpenness
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        OledColors.AuraCyan.copy(alpha = outerGlowAlpha),
-                        OledColors.AuraBlue.copy(alpha = outerGlowAlpha * 0.55f),
-                        Color.Transparent
-                    ),
+                    0.0f to OledColors.AuraCyan.copy(alpha = ambientAlpha),
+                    0.55f to OledColors.AuraBlue.copy(alpha = ambientAlpha * 0.45f),
+                    1.0f to Color.Transparent,
                     center = center,
                     radius = maxRadius
                 ),
@@ -473,104 +512,215 @@ private fun BreathingCountdownOrb(
                 center = center
             )
 
-            // Pulsing inhale/exhale breathing disc
-            val breathRadius = maxRadius * 0.70f * breathScale
+            // 2. Organic 6-petal translucent botanical bloom (Apple Mindfulness-inspired)
+            val petalCount = 6
+            val petalRadius = maxRadius * (0.25f + 0.14f * breathOpenness)
+            val petalDistance = maxRadius * (0.04f + 0.22f * breathOpenness)
+            val rotationDeg = -90f + 36f * breathOpenness
+
+            for (i in 0 until petalCount) {
+                val angleRad = (rotationDeg + i * (360f / petalCount)) * (PI / 180.0)
+                val petalCenter = Offset(
+                    x = center.x + cos(angleRad).toFloat() * petalDistance,
+                    y = center.y + sin(angleRad).toFloat() * petalDistance
+                )
+                val petalTint = if (i % 2 == 0) OledColors.AuraCyan else OledColors.AuraBlue
+                val petalAlpha = if (isCompleted) 0.14f else (0.10f + 0.09f * breathOpenness)
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to petalTint.copy(alpha = petalAlpha * 1.15f),
+                        0.72f to petalTint.copy(alpha = petalAlpha * 0.65f),
+                        1.0f to petalTint.copy(alpha = 0.02f),
+                        center = petalCenter,
+                        radius = petalRadius.coerceAtLeast(1f)
+                    ),
+                    radius = petalRadius,
+                    center = petalCenter,
+                    blendMode = BlendMode.Screen
+                )
+            }
+
+            // Soft quiet inner obsidian core to ensure crystal-clear numeral contrast
+            val coreRadius = maxRadius * (0.28f + 0.06f * breathOpenness)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        OledColors.AuraCyan.copy(alpha = 0.38f),
-                        OledColors.AuraBlue.copy(alpha = 0.22f),
-                        OledColors.AuraViolet.copy(alpha = 0.10f)
-                    ),
+                    0.0f to OledColors.PureBlack.copy(alpha = 0.58f),
+                    0.75f to OledColors.PureBlack.copy(alpha = 0.26f),
+                    1.0f to Color.Transparent,
                     center = center,
-                    radius = breathRadius.coerceAtLeast(1f)
+                    radius = coreRadius
                 ),
-                radius = breathRadius,
+                radius = coreRadius,
                 center = center
             )
 
-            // Subtle breathing ring outline
+            // 3. Delicate outer horological cadence ring showing the 8-second cycle arc
+            val ringRadius = maxRadius * 0.87f
+            val ringTopLeft = Offset(center.x - ringRadius, center.y - ringRadius)
+            val ringSize = Size(ringRadius * 2f, ringRadius * 2f)
+
             drawCircle(
-                color = OledColors.AuraCyan.copy(alpha = 0.35f),
-                radius = breathRadius,
+                color = Color(0x14FFFFFF),
+                radius = ringRadius,
                 center = center,
-                style = Stroke(width = 1.5.dp.toPx())
+                style = Stroke(width = 1.dp.toPx())
             )
 
-            // Static track for countdown ring
-            val ringStroke = 5.dp.toPx()
-            val ringRadius = maxRadius * 0.80f
-            val arcTopLeft = Offset(center.x - ringRadius, center.y - ringRadius)
-            val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
-
-            drawArc(
-                color = OledColors.BorderSubtle.copy(alpha = 0.65f),
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = ringStroke, cap = StrokeCap.Round)
-            )
-
-            // Smooth sweeping countdown progress arc
-            drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        OledColors.AuraCyan,
-                        OledColors.AuraBlue,
-                        OledColors.AuraViolet,
-                        OledColors.AuraCyan
-                    ),
+            val sweepDeg = (cycleFraction * 360f).coerceIn(0f, 360f)
+            if (sweepDeg > 0.5f) {
+                val strokePx = 2.5.dp.toPx()
+                val arcBrush = Brush.sweepGradient(
+                    0.0f to OledColors.AuraCyan.copy(alpha = 0.55f),
+                    0.5f to OledColors.AuraCyan.copy(alpha = 0.85f),
+                    1.0f to OledColors.IvoryButton.copy(alpha = 0.92f),
                     center = center
-                ),
-                startAngle = -90f,
-                sweepAngle = 360f * progress,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = ringStroke, cap = StrokeCap.Round)
-            )
+                )
+                rotate(degrees = -90f, pivot = center) {
+                    drawArc(
+                        brush = arcBrush,
+                        startAngle = 0f,
+                        sweepAngle = sweepDeg,
+                        useCenter = false,
+                        topLeft = ringTopLeft,
+                        size = ringSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                }
+            }
         }
 
+        // Centerpiece: calm tabular 8..1 second timer (or check mark when all 8 breaths finish)
         AnimatedContent(
-            targetState = isUnlocked,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(220)) },
-            label = "orbCenter"
-        ) { unlocked ->
-            if (unlocked) {
+            targetState = isCompleted,
+            transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(240)) },
+            label = "haloCenter"
+        ) { done ->
+            if (done) {
                 Surface(
                     shape = CircleShape,
-                    color = OledColors.AuraCyan.copy(alpha = 0.18f),
-                    border = BorderStroke(1.5.dp, OledColors.AuraCyan)
+                    color = OledColors.AuraCyan.copy(alpha = 0.14f),
+                    border = BorderStroke(0.75.dp, OledColors.AuraCyan.copy(alpha = 0.55f))
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "Pause complete",
+                        contentDescription = "Breathing pause complete",
                         tint = OledColors.AuraCyan,
                         modifier = Modifier
                             .padding(14.dp)
-                            .size(36.dp)
+                            .size(30.dp)
                     )
                 }
             } else {
                 Text(
-                    text = remainingSeconds.toString(),
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontSize = 56.sp,
-                        fontFeatureSettings = "tnum"
+                    text = secondsRemaining.toString(),
+                    style = MaterialTheme.typography.displayLarge.tabular().copy(
+                        fontSize = 58.sp,
+                        lineHeight = 62.sp,
+                        fontWeight = FontWeight.ExtraLight,
+                        letterSpacing = (-1.5).sp
                     ),
-                    color = OledColors.TextPrimary,
-                    fontWeight = FontWeight.Light
+                    color = OledColors.TextPrimary
                 )
             }
         }
     }
 }
 
-private fun formatPauseMinutes(minutes: Int): String {
-    if (minutes < 60) return "${minutes}m"
-    val h = minutes / 60
-    val m = minutes % 60
-    return if (m == 0) "${h}h" else "${h}h ${m}m"
+@Composable
+private fun BreathCycleDots(
+    totalCycles: Int,
+    completedCycles: Int,
+    activeCycleIndex: Int,
+    isCompleted: Boolean,
+    breathOpenness: Float
+) {
+    val spacing = if (totalCycles <= 10) 10.dp else 6.dp
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0 until totalCycles) {
+            val isDone = isCompleted || i < completedCycles
+            val isActive = !isCompleted && i == activeCycleIndex
+
+            val dotSize by animateDpAsState(
+                targetValue = when {
+                    isActive -> 10.dp
+                    isDone -> 7.dp
+                    else -> 6.dp
+                },
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                label = "dotSize_$i"
+            )
+            val dotColor by animateColorAsState(
+                targetValue = when {
+                    isDone -> OledColors.AuraCyan
+                    isActive -> OledColors.IvoryButton
+                    else -> Color(0x26FFFFFF)
+                },
+                animationSpec = tween(durationMillis = 280),
+                label = "dotColor_$i"
+            )
+
+            if (isActive) {
+                Box(
+                    modifier = Modifier.size(dotSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val r = size.minDimension / 2f
+                        drawCircle(
+                            color = OledColors.AuraCyan.copy(alpha = 0.25f + 0.45f * breathOpenness),
+                            radius = r,
+                            style = Stroke(width = 1.5.dp.toPx())
+                        )
+                        drawCircle(
+                            color = dotColor,
+                            radius = r * (0.42f + 0.22f * breathOpenness)
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(dotSize)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
+        }
+    }
+}
+
+private fun triggerSubtleHaptic(
+    context: Context,
+    view: View,
+    durationMs: Long,
+    amplitude: Int
+) {
+    val vibrated = runCatching {
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            manager?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator != null && vibrator.hasVibrator()) {
+            val resolvedAmplitude = if (vibrator.hasAmplitudeControl()) {
+                amplitude.coerceIn(1, 255)
+            } else {
+                VibrationEffect.DEFAULT_AMPLITUDE
+            }
+            vibrator.vibrate(VibrationEffect.createOneShot(durationMs, resolvedAmplitude))
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+
+    if (!vibrated) {
+        runCatching { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+    }
 }

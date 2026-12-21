@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,18 +45,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,7 +73,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -99,8 +95,12 @@ import com.bepresent.local.data.prefs.ThemeMode
 import com.bepresent.local.engine.BlockReason
 import com.bepresent.local.engine.RuntimeSessionState
 import com.bepresent.local.engine.StrictEscapePhraseGenerator
+import com.bepresent.local.ui.components.AppIconBadge
+import com.bepresent.local.ui.components.PrimaryPillButton
+import com.bepresent.local.ui.components.formatCountdown
 import com.bepresent.local.ui.theme.BePresentTheme
 import com.bepresent.local.ui.theme.OledColors
+import com.bepresent.local.ui.theme.tabular
 import com.bepresent.local.widget.BePresentWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +119,7 @@ private const val DOOMSCROLL_SNOOZE_MINUTES = 5
 private data class BlockOverlayPayload(
     val packageName: String,
     val appName: String,
+    val appIcon: Drawable?,
     val blockReason: BlockReason,
     val title: String,
     val subtitle: String,
@@ -148,7 +149,7 @@ class BlockOverlayActivity : ComponentActivity() {
             BePresentTheme(themeMode = ThemeMode.OLED_DARK) {
                 val payload = payloadState ?: return@BePresentTheme
 
-                // System Back press ALWAYS goes to Home screen so user can NEVER press Back into a blocked app.
+                // System Back press ALWAYS routes to Home so user can NEVER press Back into a blocked app.
                 BackHandler(enabled = true) {
                     if (payload.blockReason == BlockReason.DOOMSCROLL_NUDGE) {
                         handleDoomscrollStayPresent(payload)
@@ -201,6 +202,11 @@ class BlockOverlayActivity : ComponentActivity() {
         val appName = rawName.ifBlank {
             pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }.ifBlank { "This app" }
         }
+        val appIcon = if (pkg.isNotBlank()) {
+            runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull()
+        } else {
+            null
+        }
         val reasonRaw = intent?.getStringExtra(OverlayIntentContract.EXTRA_BLOCK_REASON).orEmpty()
         val reason = runCatching { BlockReason.valueOf(reasonRaw) }.getOrDefault(BlockReason.FOCUS_SESSION)
         val title = intent?.getStringExtra(OverlayIntentContract.EXTRA_BLOCK_TITLE).orEmpty()
@@ -219,6 +225,7 @@ class BlockOverlayActivity : ComponentActivity() {
         return BlockOverlayPayload(
             packageName = pkg,
             appName = appName,
+            appIcon = appIcon,
             blockReason = reason,
             title = title,
             subtitle = subtitle,
@@ -330,7 +337,6 @@ class BlockOverlayActivity : ComponentActivity() {
                 }
             }
 
-            // Grant 5-minute emergency bypass if schedule/tamper (and prevent immediate re-pause)
             if (payload.packageName.isNotBlank()) {
                 if (!escapedFocusSession ||
                     payload.blockReason == BlockReason.SCHEDULE ||
@@ -344,7 +350,6 @@ class BlockOverlayActivity : ComponentActivity() {
 
             runCatching { BePresentWidget.refreshAll(appContext) }
 
-            // Brief pause so DetoxAccessibilityService Room Flow receives updated session state before exit
             delay(150L)
             withContext(Dispatchers.Main) {
                 finish()
@@ -375,15 +380,7 @@ private fun DoomscrollNudgeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        OledColors.PureBlack,
-                        OledColors.MidnightBg,
-                        OledColors.PureBlack
-                    )
-                )
-            )
+            .background(OledColors.PureBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp)
@@ -393,148 +390,79 @@ private fun DoomscrollNudgeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(
-                modifier = Modifier.padding(top = 12.dp),
-                shape = CircleShape,
-                color = OledColors.AuraAmber.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, OledColors.AuraAmber.copy(alpha = 0.4f))
+            // Quiet top header
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(top = 20.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SelfImprovement,
-                        contentDescription = null,
-                        tint = OledColors.AuraAmber,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Doomscroll Check-In",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OledColors.AuraAmber,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                KickerLabel(
+                    text = "CHECK-IN",
+                    dotColor = OledColors.AuraAmber
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                AppIconBadge(
+                    icon = payload.appIcon,
+                    appName = payload.appName,
+                    size = 48.dp
+                )
             }
 
+            // Editorial metric centerpiece
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier.size(132.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    OledColors.AuraAmber.copy(alpha = 0.34f),
-                                    OledColors.AuraCyan.copy(alpha = 0.12f),
-                                    Color.Transparent
-                                ),
-                                center = center,
-                                radius = size.minDimension / 2f
-                            )
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = OledColors.CardSurface,
-                        border = BorderStroke(1.5.dp, OledColors.AuraAmber.copy(alpha = 0.55f)),
-                        modifier = Modifier.size(84.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "${payload.continuousMinutes}m",
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = OledColors.AuraAmber,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "straight",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OledColors.TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
                 Text(
-                    text = payload.title.ifBlank { "Take a Breath" },
+                    text = "${payload.continuousMinutes}m",
+                    style = MaterialTheme.typography.displayLarge.tabular().copy(
+                        fontSize = 68.sp,
+                        lineHeight = 72.sp,
+                        fontWeight = FontWeight.ExtraLight
+                    ),
+                    color = OledColors.TextPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "continuous in ${payload.appName}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = OledColors.AuraAmber
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = payload.title.ifBlank { "Take a breath" },
                     style = MaterialTheme.typography.headlineMedium,
                     color = OledColors.TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Normal,
                     textAlign = TextAlign.Center
                 )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = payload.subtitle.ifBlank {
-                        "You've been scrolling ${payload.appName} for ${payload.continuousMinutes} minutes continuously."
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = OledColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "Notice how your mind feels right now. Closing the feed now counts as a Presence win.",
+                    text = "Step away now to reclaim your focus.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = OledColors.TextSecondary.copy(alpha = 0.78f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 12.dp)
+                    color = OledColors.TextSecondary,
+                    textAlign = TextAlign.Center
                 )
             }
 
+            // Tactile bottom actions
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Button(
-                    onClick = onStayPresent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = OledColors.AuraCyan,
-                        contentColor = OledColors.PureBlack
-                    )
-                ) {
-                    Text(
-                        text = "Stay Present",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
+                PrimaryPillButton(
+                    text = "Stay Present",
+                    onClick = onStayPresent
+                )
                 Spacer(modifier = Modifier.height(10.dp))
-
                 TextButton(
                     onClick = onSnoozeFiveMinutes,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
+                    modifier = Modifier.height(44.dp)
                 ) {
                     Text(
                         text = "5 more minutes",
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.labelLarge,
                         color = OledColors.TextSecondary
                     )
                 }
@@ -555,6 +483,7 @@ private fun NormalHardBlockScreen(
     onSessionNaturallyEnded: () -> Unit,
     onGrantTemporaryUnlock: () -> Unit
 ) {
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember { mutableStateOf(true) }
     var tempAccessExpanded by remember(payload.launchNonce) { mutableStateOf(false) }
@@ -563,14 +492,19 @@ private fun NormalHardBlockScreen(
     var selectedChip by remember(payload.launchNonce) { mutableStateOf("") }
     var customReason by remember(payload.launchNonce) { mutableStateOf("") }
 
-    // Live remaining session/schedule countdown when endsAtMillis > 0
     val remainingMillis = rememberLiveRemainingMillis(
         endsAtMillis = payload.endsAtMillis,
         launchNonce = payload.launchNonce,
         onEnded = onSessionNaturallyEnded
     )
 
-    // Reset temporary unlock countdown if activity leaves foreground (ON_STOP)
+    // Keep display awake while normal delay countdown is actively ticking
+    KeepScreenOnEffect(
+        context = context,
+        keepOn = tempAccessExpanded && delayRemaining > 0
+    )
+
+    // Reset temporary access countdown if activity goes to background (ON_STOP)
     DisposableEffect(lifecycleOwner, payload.launchNonce) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -589,7 +523,6 @@ private fun NormalHardBlockScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Uninterrupted delay countdown while "Need temporary access?" is expanded & foregrounded
     LaunchedEffect(tempAccessExpanded, isResumed, payload.launchNonce) {
         if (!tempAccessExpanded) {
             delayRemaining = payload.normalDelaySeconds
@@ -611,21 +544,13 @@ private fun NormalHardBlockScreen(
     }
     val canUnlock = delayRemaining == 0 && effectiveReason.length >= 2
     val presetReasons = remember {
-        listOf("Quick reply", "Important check", "Work / Study", "Lookup info")
+        listOf("Quick reply", "Important check", "Work", "Lookup")
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        OledColors.PureBlack,
-                        OledColors.MidnightBg,
-                        OledColors.PureBlack
-                    )
-                )
-            )
+            .background(OledColors.PureBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -637,153 +562,88 @@ private fun NormalHardBlockScreen(
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // Reason badge
-            Surface(
-                shape = CircleShape,
-                color = OledColors.AuraBlue.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, OledColors.AuraBlue.copy(alpha = 0.4f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = OledColors.AuraBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = badgeLabelFor(payload.blockReason),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OledColors.AuraBlue,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            // Shield orb icon
-            Box(
-                modifier = Modifier.size(116.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                OledColors.AuraBlue.copy(alpha = 0.36f),
-                                OledColors.AuraViolet.copy(alpha = 0.16f),
-                                Color.Transparent
-                            ),
-                            center = center,
-                            radius = size.minDimension / 2f
-                        )
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = OledColors.CardSurface,
-                    border = BorderStroke(1.5.dp, OledColors.AuraBlue.copy(alpha = 0.55f)),
-                    modifier = Modifier.size(72.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = OledColors.AuraCyan,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = payload.title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = OledColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
+            KickerLabel(
+                text = kickerLabelFor(payload.blockReason),
+                dotColor = OledColors.AuraCyan
             )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = payload.subtitle,
-                style = MaterialTheme.typography.bodyLarge,
-                color = OledColors.TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-
-            // Live countdown card if endsAtMillis > 0
-            if (payload.endsAtMillis > 0L) {
-                Spacer(modifier = Modifier.height(20.dp))
-                CountdownPillCard(
-                    label = "Time remaining",
-                    remainingMillis = remainingMillis,
-                    accentColor = OledColors.AuraCyan
-                )
-            }
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            // Primary CTA: Stay Present
-            Button(
-                onClick = onStayPresent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = OledColors.AuraCyan,
-                    contentColor = OledColors.PureBlack
+            AppIconBadge(
+                icon = payload.appIcon,
+                appName = payload.appName,
+                size = 56.dp
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Text(
+                text = payload.title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = OledColors.TextPrimary,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = payload.subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = OledColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            if (payload.endsAtMillis > 0L) {
+                Spacer(modifier = Modifier.height(34.dp))
+                EditorialCountdownBlock(
+                    caption = "REMAINING",
+                    remainingMillis = remainingMillis,
+                    accentColor = OledColors.TextPrimary
                 )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Home,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Stay Present",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+            } else {
+                Spacer(modifier = Modifier.height(36.dp))
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(34.dp))
 
-            // Collapsible "Need temporary access?" friction flow
+            PrimaryPillButton(
+                text = "Stay Present",
+                onClick = onStayPresent
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // Quiet collapsible temporary access panel (flat matte obsidian, 0.5dp hairline)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                color = OledColors.CardSurface,
-                border = BorderStroke(1.dp, OledColors.BorderSubtle)
+                color = if (tempAccessExpanded) OledColors.CardSurface else Color.Transparent,
+                border = if (tempAccessExpanded) {
+                    BorderStroke(0.5.dp, OledColors.BorderSubtle)
+                } else {
+                    null
+                }
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable { tempAccessExpanded = !tempAccessExpanded }
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Text(
                             text = "Need temporary access?",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = OledColors.TextSecondary,
-                            fontWeight = FontWeight.Medium
+                            style = MaterialTheme.typography.labelLarge,
+                            color = OledColors.TextSecondary
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Icon(
                             imageVector = if (tempAccessExpanded) {
                                 Icons.Rounded.KeyboardArrowUp
@@ -791,7 +651,8 @@ private fun NormalHardBlockScreen(
                                 Icons.Rounded.KeyboardArrowDown
                             },
                             contentDescription = null,
-                            tint = OledColors.TextSecondary
+                            tint = OledColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
@@ -805,7 +666,13 @@ private fun NormalHardBlockScreen(
                                 .fillMaxWidth()
                                 .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
                         ) {
-                            // Step 1: Uninterrupted countdown
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = OledColors.BorderSubtle
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Step 1: Uninterrupted mindful wait
                             val totalDelay = payload.normalDelaySeconds.coerceAtLeast(1)
                             val elapsedFraction =
                                 ((totalDelay - delayRemaining).toFloat() / totalDelay.toFloat()).coerceIn(0f, 1f)
@@ -816,52 +683,53 @@ private fun NormalHardBlockScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (delayRemaining > 0) {
-                                        "1. Wait uninterrupted (${delayRemaining}s)"
-                                    } else {
-                                        "1. Mindful wait complete"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (delayRemaining == 0) OledColors.AuraCyan else OledColors.TextPrimary
+                                    text = if (delayRemaining > 0) "Uninterrupted pause" else "Pause complete",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (delayRemaining == 0) OledColors.AuraCyan else OledColors.TextSecondary
                                 )
                                 Text(
                                     text = "${delayRemaining}s",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = if (delayRemaining == 0) OledColors.AuraCyan else OledColors.AuraAmber,
-                                    fontWeight = FontWeight.SemiBold
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = if (delayRemaining == 0) OledColors.AuraCyan else OledColors.TextPrimary
                                 )
                             }
 
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            LinearProgressIndicator(
-                                progress = { elapsedFraction },
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(CircleShape),
-                                color = OledColors.AuraCyan,
-                                trackColor = OledColors.ElevatedSurface
-                            )
+                                    .height(3.dp)
+                                    .clip(CircleShape)
+                                    .background(OledColors.ElevatedSurface)
+                            ) {
+                                if (elapsedFraction > 0f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(elapsedFraction)
+                                            .height(3.dp)
+                                            .clip(CircleShape)
+                                            .background(OledColors.AuraCyan)
+                                    )
+                                }
+                            }
 
                             if (delayResetNotice) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Countdown reset because you left the screen.",
+                                    text = "Timer reset when you left this screen.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = OledColors.AuraAmber
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
 
-                            // Step 2: Select or type a short reason
+                            // Step 2: Select or type a brief reason
                             Text(
-                                text = "2. Why do you need ${payload.appName}?",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = OledColors.TextPrimary
+                                text = "Reason for opening ${payload.appName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OledColors.TextSecondary
                             )
 
                             Spacer(modifier = Modifier.height(10.dp))
@@ -875,14 +743,10 @@ private fun NormalHardBlockScreen(
                                     val selected = selectedChip == preset
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (selected) {
-                                            OledColors.AuraCyan.copy(alpha = 0.18f)
-                                        } else {
-                                            OledColors.ElevatedSurface
-                                        },
+                                        color = if (selected) OledColors.IvoryButton else OledColors.ElevatedSurface,
                                         border = BorderStroke(
-                                            1.dp,
-                                            if (selected) OledColors.AuraCyan else OledColors.BorderSubtle
+                                            0.5.dp,
+                                            if (selected) Color.Transparent else OledColors.BorderSubtle
                                         ),
                                         modifier = Modifier.clickable {
                                             selectedChip = if (selected) "" else preset
@@ -891,14 +755,14 @@ private fun NormalHardBlockScreen(
                                         Text(
                                             text = preset,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (selected) OledColors.AuraCyan else OledColors.TextSecondary,
+                                            color = if (selected) OledColors.IvoryOnButton else OledColors.TextSecondary,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                         )
                                     }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
 
                             OutlinedTextField(
                                 value = customReason,
@@ -907,23 +771,23 @@ private fun NormalHardBlockScreen(
                                 singleLine = true,
                                 placeholder = {
                                     Text(
-                                        text = "Or type a brief reason...",
-                                        color = OledColors.TextSecondary.copy(alpha = 0.6f)
+                                        text = "Or type a brief note",
+                                        color = OledColors.TextTertiary
                                     )
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = OledColors.AuraCyan,
+                                    focusedBorderColor = OledColors.TextSecondary,
                                     unfocusedBorderColor = OledColors.BorderSubtle,
                                     focusedTextColor = OledColors.TextPrimary,
                                     unfocusedTextColor = OledColors.TextPrimary,
-                                    cursorColor = OledColors.AuraCyan,
+                                    cursorColor = OledColors.IvoryButton,
                                     focusedContainerColor = OledColors.ElevatedSurface,
                                     unfocusedContainerColor = OledColors.ElevatedSurface
                                 )
                             )
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             OutlinedButton(
                                 onClick = onGrantTemporaryUnlock,
@@ -931,24 +795,25 @@ private fun NormalHardBlockScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = CircleShape,
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (canUnlock) OledColors.AuraAmber else OledColors.BorderSubtle.copy(alpha = 0.45f)
+                                    0.5.dp,
+                                    if (canUnlock) OledColors.AuraAmber else OledColors.BorderSubtle
                                 ),
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     contentColor = OledColors.AuraAmber,
-                                    disabledContentColor = OledColors.TextSecondary.copy(alpha = 0.45f)
-                                )
+                                    disabledContentColor = OledColors.TextTertiary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
                             ) {
                                 Text(
                                     text = when {
-                                        delayRemaining > 0 -> "Unlock for $TEMP_UNLOCK_MINUTES min (${delayRemaining}s)"
-                                        effectiveReason.length < 2 -> "Select or type a reason first"
+                                        delayRemaining > 0 -> "Unlock $TEMP_UNLOCK_MINUTES min · ${delayRemaining}s"
+                                        effectiveReason.length < 2 -> "Add a reason to unlock"
                                         else -> "Unlock ${payload.appName} for $TEMP_UNLOCK_MINUTES min"
                                     },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
+                                    style = MaterialTheme.typography.labelLarge.tabular(),
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -998,20 +863,13 @@ private fun StrictHardBlockScreen(
         onEnded = onSessionNaturallyEnded
     )
 
-    // Keep screen awake during the 2-minute uninterrupted wait so Galaxy A17 screen timeout doesn't unfairly reset it
-    DisposableEffect(escapeStage) {
-        val window = context.findHostActivity()?.window
-        if (escapeStage == StrictEscapeStage.WAITING_120S) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
+    // Keep screen awake during the 2-minute uninterrupted wait so screen timeout never resets it unfairly
+    KeepScreenOnEffect(
+        context = context,
+        keepOn = escapeStage == StrictEscapeStage.WAITING_120S
+    )
 
-    // Reset 120-second wait timer if activity goes to background (ON_STOP)!
+    // Reset 120-second wait timer if activity goes to background (ON_STOP)
     DisposableEffect(lifecycleOwner, payload.launchNonce) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -1030,7 +888,7 @@ private fun StrictHardBlockScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Uninterrupted 120-second timer loop
+    // Uninterrupted 120-second countdown loop
     LaunchedEffect(escapeStage, isResumed, payload.launchNonce) {
         if (escapeStage != StrictEscapeStage.WAITING_120S || !isResumed) return@LaunchedEffect
 
@@ -1052,15 +910,7 @@ private fun StrictHardBlockScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        OledColors.PureBlack,
-                        OledColors.MidnightBg,
-                        OledColors.PureBlack
-                    )
-                )
-            )
+            .background(OledColors.PureBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -1103,7 +953,6 @@ private fun StrictHardBlockScreen(
                     onTypedChange = { newValue ->
                         val lengthJump = newValue.length - typedPhrase.length
                         if (lengthJump > 2) {
-                            // Reject paste / bulk insertion
                             pasteRejectedNotice = true
                         } else {
                             pasteRejectedNotice = false
@@ -1142,153 +991,114 @@ private fun StrictLockedMainView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Strict Lock Shield Badge
-        Surface(
-            modifier = Modifier.padding(top = 12.dp),
-            shape = CircleShape,
-            color = OledColors.AuraCoral.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, OledColors.AuraCoral.copy(alpha = 0.55f))
+        // Minimal strict lock eyebrow
+        Row(
+            modifier = Modifier.padding(top = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = OledColors.AuraCoral,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (isTamperGuard) "STRICT TAMPER GUARD" else "STRICT MODE LOCKED",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = OledColors.AuraCoral,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
-                )
-            }
+            Icon(
+                imageVector = if (isTamperGuard) Icons.Rounded.Shield else Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = OledColors.AuraCoral,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (isTamperGuard) "STRICT GUARD" else "STRICT LOCK",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.6.sp),
+                color = OledColors.AuraCoral
+            )
         }
 
-        // Center strict shield + countdown
+        // Center content: real app icon / shield emblem + quiet title + large tabular timer
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
-                modifier = Modifier.size(134.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                OledColors.AuraCoral.copy(alpha = 0.34f),
-                                OledColors.AuraViolet.copy(alpha = 0.16f),
-                                Color.Transparent
-                            ),
-                            center = center,
-                            radius = size.minDimension / 2f
-                        )
-                    )
-                }
+            if (isTamperGuard) {
                 Surface(
                     shape = CircleShape,
                     color = OledColors.CardSurface,
-                    border = BorderStroke(1.5.dp, OledColors.AuraCoral.copy(alpha = 0.65f)),
-                    modifier = Modifier.size(80.dp)
+                    border = BorderStroke(0.5.dp, OledColors.BorderSubtle),
+                    modifier = Modifier.size(64.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isTamperGuard) Icons.Rounded.Shield else Icons.Rounded.Lock,
+                            imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
                             tint = OledColors.AuraCoral,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                     }
                 }
+            } else {
+                AppIconBadge(
+                    icon = payload.appIcon,
+                    appName = payload.appName,
+                    size = 56.dp
+                )
             }
 
             Spacer(modifier = Modifier.height(22.dp))
 
             Text(
                 text = payload.title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 color = OledColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = payload.subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = OledColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            if (payload.endsAtMillis > 0L) {
+                Spacer(modifier = Modifier.height(34.dp))
+                EditorialCountdownBlock(
+                    caption = "LOCK ENDS IN",
+                    remainingMillis = remainingMillis,
+                    accentColor = OledColors.TextPrimary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "Early cancel disabled",
+                style = MaterialTheme.typography.bodySmall,
+                color = OledColors.TextTertiary
+            )
+        }
+
+        // Bottom: Tactile ivory Return Home + understated Emergency Escape
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            PrimaryPillButton(
+                text = "Return Home",
+                onClick = onReturnHome
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Text(
-                text = payload.subtitle,
-                style = MaterialTheme.typography.bodyLarge,
-                color = OledColors.TextSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-
-            if (payload.endsAtMillis > 0L) {
-                Spacer(modifier = Modifier.height(22.dp))
-                CountdownPillCard(
-                    label = "Strict lock ends in",
-                    remainingMillis = remainingMillis,
-                    accentColor = OledColors.AuraCoral
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = "Early cancel is disabled during Strict Mode.",
-                style = MaterialTheme.typography.bodySmall,
-                color = OledColors.TextSecondary.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center
-            )
-        }
-
-        // Bottom: Prominent Return Home + subtle Emergency Escape
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Button(
-                onClick = onReturnHome,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = OledColors.AuraCyan,
-                    contentColor = OledColors.PureBlack
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Home,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Return Home",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
             TextButton(
-                onClick = onOpenEmergencyEscape
+                onClick = onOpenEmergencyEscape,
+                modifier = Modifier.height(44.dp)
             ) {
                 Text(
-                    text = "Emergency Escape",
+                    text = "Emergency escape",
                     style = MaterialTheme.typography.labelLarge,
-                    color = OledColors.TextSecondary.copy(alpha = 0.65f)
+                    color = OledColors.TextTertiary
                 )
             }
         }
@@ -1313,55 +1123,31 @@ private fun StrictEscapeWaitingView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Surface(
-            modifier = Modifier.padding(top = 12.dp),
-            shape = CircleShape,
-            color = OledColors.AuraAmber.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, OledColors.AuraAmber.copy(alpha = 0.45f))
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Timer,
-                    contentDescription = null,
-                    tint = OledColors.AuraAmber,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Emergency Escape • Step 1 of 2",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = OledColors.AuraAmber,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
+        KickerLabel(
+            text = "EMERGENCY ESCAPE · 1 OF 2",
+            dotColor = OledColors.AuraCoral,
+            modifier = Modifier.padding(top = 20.dp)
+        )
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth()
         ) {
             Box(
-                modifier = Modifier.size(216.dp),
+                modifier = Modifier.size(220.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    val radius = size.minDimension / 2f - 10.dp.toPx()
-                    val stroke = 6.dp.toPx()
+                    val radius = size.minDimension / 2f - 8.dp.toPx()
                     val topLeft = Offset(center.x - radius, center.y - radius)
                     val arcSize = Size(radius * 2f, radius * 2f)
 
-                    drawArc(
-                        color = OledColors.BorderSubtle,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                    drawCircle(
+                        color = Color(0x14FFFFFF),
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = 1.dp.toPx())
                     )
                     drawArc(
                         color = OledColors.AuraCoral,
@@ -1370,105 +1156,76 @@ private fun StrictEscapeWaitingView(
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,
-                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = formatMinutesSeconds(waitRemainingSeconds),
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontFeatureSettings = "tnum"
+                        style = MaterialTheme.typography.displayMedium.tabular().copy(
+                            fontSize = 46.sp,
+                            fontWeight = FontWeight.ExtraLight
                         ),
-                        color = OledColors.TextPrimary,
-                        fontWeight = FontWeight.SemiBold
+                        color = OledColors.TextPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "uninterrupted wait",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "uninterrupted",
+                        style = MaterialTheme.typography.bodySmall,
                         color = OledColors.TextSecondary
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             Text(
-                text = "Pause & Wait 2 Minutes",
-                style = MaterialTheme.typography.headlineSmall,
+                text = "Wait two minutes",
+                style = MaterialTheme.typography.headlineMedium,
                 color = OledColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Normal,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Stay on this screen uninterrupted for 2 full minutes to unlock the confirmation phrase. Leaving or switching apps resets the timer.",
+                text = "Stay on this screen to unlock the confirmation phrase. Switching apps resets the timer.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = OledColors.TextSecondary,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
 
             if (wasResetByBackground) {
                 Spacer(modifier = Modifier.height(14.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = OledColors.AuraAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, OledColors.AuraAmber.copy(alpha = 0.4f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = OledColors.AuraAmber,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Timer reset — stay on this screen until 00:00.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OledColors.AuraAmber
-                        )
-                    }
-                }
+                Text(
+                    text = "Timer reset when you left this screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OledColors.AuraAmber,
+                    textAlign = TextAlign.Center
+                )
             }
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Button(
-                onClick = onCancelAndStayPresent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = OledColors.AuraCyan,
-                    contentColor = OledColors.PureBlack
-                )
+            PrimaryPillButton(
+                text = "Stay Present",
+                onClick = onCancelAndStayPresent
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(
+                onClick = onAbortEscape,
+                modifier = Modifier.height(44.dp)
             ) {
                 Text(
-                    text = "Cancel & Return Home",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            TextButton(onClick = onAbortEscape) {
-                Text(
-                    text = "Back to lock screen",
+                    text = "Back",
                     style = MaterialTheme.typography.labelLarge,
                     color = OledColors.TextSecondary
                 )
@@ -1496,71 +1253,61 @@ private fun StrictEscapePhraseView(
             .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
-        Surface(
-            shape = CircleShape,
-            color = OledColors.AuraCoral.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, OledColors.AuraCoral.copy(alpha = 0.45f))
-        ) {
-            Text(
-                text = "Emergency Escape • Step 2 of 2",
-                style = MaterialTheme.typography.labelMedium,
-                color = OledColors.AuraCoral,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-            )
-        }
+        KickerLabel(
+            text = "EMERGENCY ESCAPE · 2 OF 2",
+            dotColor = OledColors.AuraCoral
+        )
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(26.dp))
 
         Text(
-            text = "Type Confirmation Phrase",
-            style = MaterialTheme.typography.headlineSmall,
+            text = "Confirm release",
+            style = MaterialTheme.typography.headlineMedium,
             color = OledColors.TextPrimary,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Type the exact phrase below manually (pasting is disabled) to end Strict Mode early.",
+            text = "Type the exact phrase manually. Pasting is disabled.",
             style = MaterialTheme.typography.bodyMedium,
             color = OledColors.TextSecondary,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-        // Non-selectable target phrase card
+        // Non-selectable target phrase block
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
             color = OledColors.CardSurface,
-            border = BorderStroke(1.5.dp, OledColors.AuraCoral.copy(alpha = 0.5f))
+            border = BorderStroke(0.5.dp, OledColors.BorderSubtle)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "REQUIRED PHRASE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OledColors.TextSecondary,
-                    letterSpacing = 1.sp
+                    text = "PHRASE",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+                    color = OledColors.TextTertiary
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = targetPhrase,
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.6.sp
+                        letterSpacing = 0.4.sp
                     ),
                     color = OledColors.TextPrimary,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center
                 )
             }
@@ -1577,7 +1324,7 @@ private fun StrictEscapePhraseView(
             placeholder = {
                 Text(
                     text = "Type phrase character by character",
-                    color = OledColors.TextSecondary.copy(alpha = 0.6f)
+                    color = OledColors.TextTertiary
                 )
             },
             keyboardOptions = KeyboardOptions(
@@ -1591,12 +1338,12 @@ private fun StrictEscapePhraseView(
             ),
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = if (isExactMatch) OledColors.AuraCyan else OledColors.AuraCoral,
+                focusedBorderColor = if (isExactMatch) OledColors.AuraCyan else OledColors.TextSecondary,
                 unfocusedBorderColor = OledColors.BorderSubtle,
                 errorBorderColor = OledColors.AuraCoral,
                 focusedTextColor = OledColors.TextPrimary,
                 unfocusedTextColor = OledColors.TextPrimary,
-                cursorColor = OledColors.AuraCyan,
+                cursorColor = OledColors.IvoryButton,
                 focusedContainerColor = OledColors.ElevatedSurface,
                 unfocusedContainerColor = OledColors.ElevatedSurface
             )
@@ -1605,53 +1352,32 @@ private fun StrictEscapePhraseView(
         if (pasteRejectedNotice) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Pasting is disabled — please type each character manually.",
+                text = "Pasting is disabled — type each character manually.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OledColors.AuraCoral,
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(26.dp))
 
-        Button(
+        PrimaryPillButton(
+            text = if (isSubmitting) "Releasing lock..." else "Confirm Emergency Escape",
             onClick = onConfirmEscape,
             enabled = isExactMatch && !isSubmitting,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = OledColors.AuraCoral,
-                contentColor = OledColors.PureBlack,
-                disabledContainerColor = OledColors.ElevatedSurface,
-                disabledContentColor = OledColors.TextSecondary.copy(alpha = 0.45f)
-            )
-        ) {
-            Text(
-                text = if (isSubmitting) "Releasing Lock..." else "Confirm Emergency Escape",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
+            destructive = true
+        )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        OutlinedButton(
+        TextButton(
             onClick = onCancelAndStayPresent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, OledColors.AuraCyan.copy(alpha = 0.45f)),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = OledColors.AuraCyan
-            )
+            modifier = Modifier.height(46.dp)
         ) {
             Text(
                 text = "Stay Present & Return Home",
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold
+                style = MaterialTheme.typography.labelLarge,
+                color = OledColors.TextSecondary
             )
         }
 
@@ -1660,39 +1386,70 @@ private fun StrictEscapePhraseView(
 }
 
 /* ============================================================================
- * Shared Overlay UI Helpers
+ * Shared Editorial Overlay Helpers
  * ============================================================================ */
 
 @Composable
-private fun CountdownPillCard(
-    label: String,
+private fun KickerLabel(
+    text: String,
+    dotColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
+            color = OledColors.TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun EditorialCountdownBlock(
+    caption: String,
     remainingMillis: Long,
     accentColor: Color
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = OledColors.CardSurface,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = label.uppercase(Locale.US),
-                style = MaterialTheme.typography.labelSmall,
-                color = OledColors.TextSecondary,
-                letterSpacing = 0.8.sp
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = formatRemainingClock(remainingMillis),
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFeatureSettings = "tnum"
-                ),
-                color = accentColor,
-                fontWeight = FontWeight.Bold
-            )
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = formatCountdown(remainingMillis),
+            style = MaterialTheme.typography.displayMedium.tabular().copy(
+                fontSize = 48.sp,
+                lineHeight = 52.sp,
+                fontWeight = FontWeight.ExtraLight
+            ),
+            color = accentColor
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp),
+            color = OledColors.TextTertiary
+        )
+    }
+}
+
+@Composable
+private fun KeepScreenOnEffect(context: Context, keepOn: Boolean) {
+    DisposableEffect(context, keepOn) {
+        val window = context.findHostActivity()?.window
+        if (keepOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 }
@@ -1725,34 +1482,34 @@ private fun rememberLiveRemainingMillis(
     return remaining
 }
 
-private fun badgeLabelFor(reason: BlockReason): String = when (reason) {
-    BlockReason.FOCUS_SESSION -> "Focus Session"
-    BlockReason.SCHEDULE -> "Scheduled Detox"
-    BlockReason.QUICK_BLOCK -> "Quick Block"
-    BlockReason.DAILY_TIME_LIMIT -> "Daily Time Limit"
-    BlockReason.DAILY_OPEN_LIMIT -> "Daily Open Limit"
-    BlockReason.DOOMSCROLL_NUDGE -> "Doomscroll Check-In"
-    BlockReason.STRICT_TAMPER_GUARD -> "Strict Tamper Guard"
+private fun kickerLabelFor(reason: BlockReason): String = when (reason) {
+    BlockReason.FOCUS_SESSION -> "FOCUS SESSION"
+    BlockReason.SCHEDULE -> "SCHEDULED DETOX"
+    BlockReason.QUICK_BLOCK -> "QUICK SHIELD"
+    BlockReason.DAILY_TIME_LIMIT -> "DAILY LIMIT"
+    BlockReason.DAILY_OPEN_LIMIT -> "OPEN LIMIT"
+    BlockReason.DOOMSCROLL_NUDGE -> "CHECK-IN"
+    BlockReason.STRICT_TAMPER_GUARD -> "STRICT GUARD"
 }
 
 private fun defaultTitleFor(reason: BlockReason, appName: String): String = when (reason) {
     BlockReason.FOCUS_SESSION -> "Focus Session Active"
     BlockReason.SCHEDULE -> "Scheduled Detox"
-    BlockReason.QUICK_BLOCK -> "$appName is Shielded"
-    BlockReason.DAILY_TIME_LIMIT -> "Daily Limit Reached"
-    BlockReason.DAILY_OPEN_LIMIT -> "Open Limit Reached"
-    BlockReason.DOOMSCROLL_NUDGE -> "Take a Breath"
+    BlockReason.QUICK_BLOCK -> "$appName is paused"
+    BlockReason.DAILY_TIME_LIMIT -> "Daily limit reached"
+    BlockReason.DAILY_OPEN_LIMIT -> "Open limit reached"
+    BlockReason.DOOMSCROLL_NUDGE -> "Take a breath"
     BlockReason.STRICT_TAMPER_GUARD -> "Strict Mode Protected"
 }
 
 private fun defaultSubtitleFor(reason: BlockReason, appName: String): String = when (reason) {
-    BlockReason.FOCUS_SESSION -> "$appName is paused while your Focus Session is running."
-    BlockReason.SCHEDULE -> "$appName is paused during your scheduled detox window."
-    BlockReason.QUICK_BLOCK -> "Quick Block is turned on for $appName."
-    BlockReason.DAILY_TIME_LIMIT -> "You've reached your daily time limit for $appName."
-    BlockReason.DAILY_OPEN_LIMIT -> "You've reached your daily open limit for $appName."
+    BlockReason.FOCUS_SESSION -> "$appName is paused until your session completes."
+    BlockReason.SCHEDULE -> "$appName is paused during your scheduled window."
+    BlockReason.QUICK_BLOCK -> "Quick shield is enabled for $appName."
+    BlockReason.DAILY_TIME_LIMIT -> "You've reached today's time limit for $appName."
+    BlockReason.DAILY_OPEN_LIMIT -> "You've reached today's open limit for $appName."
     BlockReason.DOOMSCROLL_NUDGE -> "You've been scrolling $appName continuously."
-    BlockReason.STRICT_TAMPER_GUARD -> "Settings for BePresent Local are protected until Strict Mode finishes."
+    BlockReason.STRICT_TAMPER_GUARD -> "Settings for BePresent Local are locked until Strict Mode ends."
 }
 
 private fun formatMinutesSeconds(totalSeconds: Int): String {
@@ -1766,16 +1523,4 @@ private tailrec fun Context.findHostActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findHostActivity()
     else -> null
-}
-
-private fun formatRemainingClock(remainingMillis: Long): String {
-    val totalSecs = (remainingMillis / 1000L).coerceAtLeast(0L)
-    val hours = totalSecs / 3600L
-    val mins = (totalSecs % 3600L) / 60L
-    val secs = totalSecs % 60L
-    return if (hours > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
-    } else {
-        String.format(Locale.US, "%02d:%02d", mins, secs)
-    }
 }

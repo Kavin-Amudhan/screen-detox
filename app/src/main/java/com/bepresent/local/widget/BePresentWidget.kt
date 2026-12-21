@@ -49,7 +49,6 @@ private data class BePresentWidgetState(
     val todayScreenMinutes: Int = 0,
     val dailyGoalMinutes: Int = 150,
     val presentScore: Int = 100,
-    val statusLabel: String = "Deeply Present",
     val currentStreak: Int = 0,
     val activeFocusLabel: String? = null,
     val activeFocusStrict: Boolean = false,
@@ -135,7 +134,6 @@ class BePresentWidget : GlanceAppWidget() {
                     todayScreenMinutes = todayUsage.totalMinutes,
                     dailyGoalMinutes = settings.dailyGoalMinutes,
                     presentScore = breakdown.totalScore,
-                    statusLabel = breakdown.statusLabel,
                     currentStreak = currentStreak,
                     activeFocusLabel = activeFocus?.label,
                     activeFocusStrict = activeFocus?.strictMode == true,
@@ -180,21 +178,16 @@ private fun BePresentWidgetContent(
     context: Context,
     state: BePresentWidgetState
 ) {
-    val cardBg = Color(0xFF0A0F1A)
-    val pillBg = Color(0xFF131C2E)
-    val cyan = Color(0xFF38E8D6)
-    val amber = Color(0xFFF5B851)
-    val coral = Color(0xFFFF6B7A)
-    val textPrimary = Color(0xFFF2F6FC)
-    val textSecondary = Color(0xFF8E9BB5)
-    val textMuted = Color(0xFF64748B)
-    val deepInk = Color(0xFF000000)
-
-    val scoreAccent = when {
-        state.presentScore >= 70 -> cyan
-        state.presentScore >= 50 -> amber
-        else -> coral
-    }
+    // Editorial Warm Obsidian palette
+    val obsidianCard = Color(0xFF0E1014)
+    val subtleSurface = Color(0xFF1A1D24)
+    val ivory = Color(0xFFF3F3EF)
+    val ivoryInk = Color(0xFF0B0C0F)
+    val sage = Color(0xFF6EE7B7)
+    val rose = Color(0xFFE07A7A)
+    val textPrimary = Color(0xFFF4F5F7)
+    val textSecondary = Color(0xFF8A919E)
+    val textTertiary = Color(0xFF565C68)
 
     val openAppIntent = BePresentWidget.createOpenAppIntent(context)
     val openFocusIntent = BePresentWidget.createOpenFocusSheetIntent(context)
@@ -202,71 +195,63 @@ private fun BePresentWidgetContent(
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(cardBg)
+            .background(obsidianCard)
             .cornerRadius(24.dp)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
             .clickable(actionStartActivity(openAppIntent))
     ) {
-        // Header row: App badge + Streak pill
+        // Quiet editorial eyebrow row
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "● BePresent",
+                text = "BEPRESENT",
                 style = TextStyle(
-                    color = ColorProvider(cyan),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+                    color = ColorProvider(textSecondary),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
                 )
             )
             Spacer(modifier = GlanceModifier.defaultWeight())
-            Box(
-                modifier = GlanceModifier
-                    .background(pillBg)
-                    .cornerRadius(12.dp)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "${state.currentStreak}d streak",
-                    style = TextStyle(
-                        color = ColorProvider(if (state.currentStreak > 0) amber else textSecondary),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+            Text(
+                text = "Goal ${formatWidgetMinutes(state.dailyGoalMinutes)}",
+                style = TextStyle(
+                    color = ColorProvider(textTertiary),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal
                 )
-            }
+            )
         }
 
-        Spacer(modifier = GlanceModifier.height(10.dp))
+        Spacer(modifier = GlanceModifier.defaultWeight())
 
-        // Main metrics row: Screen time vs goal (left) + Present Score badge (right)
+        // Main row: Bold clean screen time + quiet metadata (left) & crisp ivory Focus pill (right)
         Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .defaultWeight(),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom
         ) {
             Column(modifier = GlanceModifier.defaultWeight()) {
                 Text(
                     text = if (state.hasUsageAccess) {
                         formatWidgetMinutes(state.todayScreenMinutes)
                     } else {
-                        "Set Up Usage"
+                        "Setup"
                     },
                     style = TextStyle(
                         color = ColorProvider(textPrimary),
-                        fontSize = 22.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     maxLines = 1
                 )
-                Spacer(modifier = GlanceModifier.height(2.dp))
+                Spacer(modifier = GlanceModifier.height(4.dp))
                 Text(
-                    text = "Goal ${formatWidgetMinutes(state.dailyGoalMinutes)} today",
+                    text = "Score ${state.presentScore} · ${state.currentStreak}d streak",
                     style = TextStyle(
-                        color = ColorProvider(textMuted),
-                        fontSize = 11.sp
+                        color = ColorProvider(textSecondary),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal
                     ),
                     maxLines = 1
                 )
@@ -274,102 +259,47 @@ private fun BePresentWidgetContent(
 
             Spacer(modifier = GlanceModifier.width(12.dp))
 
-            Column(
-                modifier = GlanceModifier
-                    .background(pillBg)
-                    .cornerRadius(16.dp)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = state.presentScore.toString(),
-                    style = TextStyle(
-                        color = ColorProvider(scoreAccent),
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-                Text(
-                    text = "SCORE",
-                    style = TextStyle(
-                        color = ColorProvider(textSecondary),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                )
-            }
-        }
-
-        Spacer(modifier = GlanceModifier.height(10.dp))
-
-        // Footer row: Active Focus countdown OR 1-tap "Focus" button
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
             if (state.activeFocusLabel != null) {
-                val focusBg = if (state.activeFocusStrict) Color(0xFF2B1220) else Color(0xFF10253E)
-                val focusFg = if (state.activeFocusStrict) coral else cyan
+                val badgeBg = if (state.activeFocusStrict) Color(0xFF281719) else subtleSurface
+                val badgeFg = if (state.activeFocusStrict) rose else sage
                 val prefix = if (state.activeFocusStrict) "Strict" else "Focus"
-                val leftText = formatWidgetMinutes(state.activeFocusRemainingMinutes)
+                val left = formatWidgetMinutes(state.activeFocusRemainingMinutes)
 
-                Row(
+                Box(
                     modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .background(focusBg)
-                        .cornerRadius(14.dp)
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .background(badgeBg)
+                        .cornerRadius(18.dp)
+                        .padding(horizontal = 14.dp, vertical = 9.dp)
                         .clickable(actionStartActivity(openAppIntent)),
-                    verticalAlignment = Alignment.CenterVertically
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "$prefix • $leftText left",
+                        text = "$prefix · $left",
                         style = TextStyle(
-                            color = ColorProvider(focusFg),
+                            color = ColorProvider(badgeFg),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         maxLines = 1
                     )
-                    Spacer(modifier = GlanceModifier.defaultWeight())
-                    Text(
-                        text = state.activeFocusLabel,
-                        style = TextStyle(
-                            color = ColorProvider(textSecondary),
-                            fontSize = 11.sp
-                        ),
-                        maxLines = 1
-                    )
                 }
             } else {
-                Text(
-                    text = state.statusLabel,
-                    style = TextStyle(
-                        color = ColorProvider(textSecondary),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    maxLines = 1,
-                    modifier = GlanceModifier.defaultWeight()
-                )
-
-                Spacer(modifier = GlanceModifier.width(8.dp))
-
                 Box(
                     modifier = GlanceModifier
-                        .background(cyan)
-                        .cornerRadius(16.dp)
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                        .background(ivory)
+                        .cornerRadius(18.dp)
+                        .padding(horizontal = 18.dp, vertical = 9.dp)
                         .clickable(actionStartActivity(openFocusIntent)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Focus",
                         style = TextStyle(
-                            color = ColorProvider(deepInk),
+                            color = ColorProvider(ivoryInk),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
-                        )
+                        ),
+                        maxLines = 1
                     )
                 }
             }
