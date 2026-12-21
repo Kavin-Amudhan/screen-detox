@@ -27,37 +27,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.QueryStats
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -69,7 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -78,6 +58,7 @@ import com.bepresent.local.service.StrictDeviceAdminReceiver
 import com.bepresent.local.ui.components.SectionCard
 import com.bepresent.local.ui.components.formatMinutes
 import com.bepresent.local.ui.theme.OledColors
+import com.bepresent.local.ui.theme.tabular
 import com.bepresent.local.viewmodel.MainUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -94,7 +75,7 @@ fun SettingsScreen(
     onUpdateThemeMode: (ThemeMode) -> Unit,
     onUpdateEveningRecap: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onUpdateNormalUnlockDelay: (Int) -> Unit,
-    onUpdatePauseDuration: (Int) -> Unit,
+    onUpdatePauseBreathing: (cycles: Int, cycleSeconds: Int) -> Unit,
     onRefreshPermissions: () -> Unit,
     onExportBackupJson: suspend () -> String,
     onImportBackupJson: (String) -> Unit
@@ -102,6 +83,11 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings = uiState.settings
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hairline = if (isDark) OledColors.BorderSubtle else OledColors.HairlineLight
+    val sageColor = if (isDark) OledColors.AuraCyan else Color(0xFF2A7A5F)
+    val coralColor = if (isDark) OledColors.AuraCoral else Color(0xFFC25252)
 
     var goalSliderValue by remember(settings.dailyGoalMinutes) {
         mutableFloatStateOf(settings.dailyGoalMinutes.toFloat())
@@ -139,7 +125,7 @@ fun SettingsScreen(
                 }
                 Toast.makeText(
                     context,
-                    if (result.isSuccess) "Local backup exported" else "Export failed: ${result.exceptionOrNull()?.message}",
+                    if (result.isSuccess) "Local backup exported" else "Export failed",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -169,612 +155,526 @@ fun SettingsScreen(
         it.strictMode && System.currentTimeMillis() < it.plannedEndTimeMillis
     } == true
 
-    val permissionReadyCount = listOf(
-        uiState.hasUsageAccess,
-        uiState.hasOverlayPermission,
-        uiState.isAccessibilityEnabled,
-        uiState.isBatteryOptimizationIgnored,
-        uiState.hasNotificationPermission
-    ).count { it }
+    val totalPauseSeconds = settings.pauseBreathCycles * settings.pauseCycleSeconds
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        // Header
+        // Editorial Screen Title
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Goals, mindful friction, permissions, theme & 100% local backup.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+
+        // 1. MINDFUL PAUSE (8 breaths × 8s = 64s + Normal Unlock Delay)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                EditorialKicker("MINDFUL PAUSE")
+
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Breathing cadence",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${settings.pauseBreathCycles} breaths × ${settings.pauseCycleSeconds}s = ${totalPauseSeconds}s",
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = sageColor
+                            )
+                        }
+
+                        // Fine +/- stepper for breath cycles (1..20)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StepperIconButton(
+                                icon = Icons.Rounded.Remove,
+                                contentDescription = "Decrease breaths",
+                                enabled = settings.pauseBreathCycles > 1,
+                                onClick = {
+                                    onUpdatePauseBreathing(
+                                        (settings.pauseBreathCycles - 1).coerceAtLeast(1),
+                                        settings.pauseCycleSeconds
+                                    )
+                                }
+                            )
+                            Text(
+                                text = "${settings.pauseBreathCycles}",
+                                style = MaterialTheme.typography.titleMedium.tabular(),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            StepperIconButton(
+                                icon = Icons.Rounded.Add,
+                                contentDescription = "Increase breaths",
+                                enabled = settings.pauseBreathCycles < 20,
+                                onClick = {
+                                    onUpdatePauseBreathing(
+                                        (settings.pauseBreathCycles + 1).coerceAtMost(20),
+                                        settings.pauseCycleSeconds
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "Breath cycles",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(3, 5, 8, 10, 12).forEach { cycles ->
+                            EditorialChoicePill(
+                                text = "$cycles",
+                                selected = settings.pauseBreathCycles == cycles,
+                                onClick = { onUpdatePauseBreathing(cycles, settings.pauseCycleSeconds) }
+                            )
+                        }
+                    }
+
+                    EditorialHairline(modifier = Modifier.padding(vertical = 14.dp))
+
+                    Text(
+                        text = "Seconds per breath",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(6, 8, 10, 12).forEach { seconds ->
+                            EditorialChoicePill(
+                                text = "${seconds}s",
+                                selected = settings.pauseCycleSeconds == seconds,
+                                onClick = { onUpdatePauseBreathing(settings.pauseBreathCycles, seconds) }
+                            )
+                        }
+                    }
+
+                    EditorialHairline(modifier = Modifier.padding(vertical = 14.dp))
+
+                    Text(
+                        text = "Normal unlock delay",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(15, 20, 30).forEach { seconds ->
+                            EditorialChoicePill(
+                                text = "${seconds}s",
+                                selected = settings.normalUnlockDelaySeconds == seconds,
+                                onClick = { onUpdateNormalUnlockDelay(seconds) }
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // 1. Daily Goal & Baseline
+        // 2. DAILY GOAL & RECAP
         item {
-            SectionCard {
-                Text(
-                    text = "Goals & Baseline",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                EditorialKicker("GOALS & RECAP")
 
-                // Daily Screen-Time Goal
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
+                SectionCard {
+                    // Daily Goal
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Daily Screen-Time Goal",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
+                            text = "Daily goal",
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Target for Present Score & streaks",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        text = formatMinutes(goalSliderValue.roundToInt()),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OledColors.AuraCyan
-                    )
-                }
-
-                Slider(
-                    value = goalSliderValue,
-                    onValueChange = { raw ->
-                        goalSliderValue = (((raw / 15f).roundToInt()) * 15).coerceIn(30, 480).toFloat()
-                    },
-                    onValueChangeFinished = {
-                        onUpdateDailyGoal(goalSliderValue.roundToInt())
-                    },
-                    valueRange = 30f..480f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = OledColors.AuraCyan,
-                        activeTrackColor = OledColors.AuraCyan
-                    )
-                )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 10.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                )
-
-                // Pre-Detox Baseline
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Daily Baseline",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
+                            text = formatMinutes(goalSliderValue.roundToInt()),
+                            style = MaterialTheme.typography.titleMedium.tabular(),
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = "Previous average used to estimate Time Saved",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
-                    Text(
-                        text = formatMinutes(baselineSliderValue.roundToInt()),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OledColors.AuraViolet
-                    )
-                }
-
-                Slider(
-                    value = baselineSliderValue,
-                    onValueChange = { raw ->
-                        baselineSliderValue = (((raw / 15f).roundToInt()) * 15).coerceIn(60, 720).toFloat()
-                    },
-                    onValueChangeFinished = {
-                        onUpdateBaselineMinutes(baselineSliderValue.roundToInt())
-                    },
-                    valueRange = 60f..720f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = OledColors.AuraViolet,
-                        activeTrackColor = OledColors.AuraViolet
-                    )
-                )
-            }
-        }
-
-        // 2. Evening Recap & Mindful Friction
-        item {
-            SectionCard {
-                Text(
-                    text = "Recap & Mindful Friction",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Evening Recap Toggle & Time
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Evening Recap Notification",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Calm summary of screen time, score & streak",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = settings.eveningRecapEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateEveningRecap(enabled, settings.eveningRecapHour, settings.eveningRecapMinute)
+                    Slider(
+                        value = goalSliderValue,
+                        onValueChange = { raw ->
+                            goalSliderValue = (((raw / 15f).roundToInt()) * 15).coerceIn(30, 480).toFloat()
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF041016),
-                            checkedTrackColor = OledColors.AuraCyan
+                        onValueChangeFinished = { onUpdateDailyGoal(goalSliderValue.roundToInt()) },
+                        valueRange = 30f..480f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = if (isDark) OledColors.IvoryButton else Color(0xFF121417),
+                            activeTrackColor = if (isDark) OledColors.IvoryButton else Color(0xFF121417),
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                         )
                     )
-                }
 
-                if (settings.eveningRecapEnabled) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    EditorialHairline(modifier = Modifier.padding(vertical = 10.dp))
+
+                    // Baseline
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Baseline",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Used to estimate time saved",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = formatMinutes(baselineSliderValue.roundToInt()),
+                            style = MaterialTheme.typography.titleMedium.tabular(),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Slider(
+                        value = baselineSliderValue,
+                        onValueChange = { raw ->
+                            baselineSliderValue = (((raw / 15f).roundToInt()) * 15).coerceIn(60, 720).toFloat()
+                        },
+                        onValueChangeFinished = { onUpdateBaselineMinutes(baselineSliderValue.roundToInt()) },
+                        valueRange = 60f..720f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = if (isDark) OledColors.IvoryButton else Color(0xFF121417),
+                            activeTrackColor = if (isDark) OledColors.IvoryButton else Color(0xFF121417),
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    )
+
+                    EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    // Evening Recap
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Evening recap",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (settings.eveningRecapEnabled) {
+                                    "Daily at ${formatHourMinute(settings.eveningRecapHour, settings.eveningRecapMinute)}"
+                                } else {
+                                    "Off"
+                                },
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clickable(enabled = settings.eveningRecapEnabled) {
+                                    showRecapTimePicker = true
+                                }
+                            )
+                        }
+                        if (settings.eveningRecapEnabled) {
+                            Text(
+                                text = formatHourMinute(settings.eveningRecapHour, settings.eveningRecapMinute),
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .padding(end = 10.dp)
+                                    .clip(CircleShape)
+                                    .clickable { showRecapTimePicker = true }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        EditorialSwitch(
+                            checked = settings.eveningRecapEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateEveningRecap(enabled, settings.eveningRecapHour, settings.eveningRecapMinute)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. STRICT MODE & DEVICE ADMIN
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                EditorialKicker("STRICT MODE")
+
+                SectionCard {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { showRecapTimePicker = true }
+                            .clickable(enabled = !isStrictSessionRunning) {
+                                if (!uiState.isDeviceAdminActive) {
+                                    val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                        putExtra(
+                                            DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+                                            StrictDeviceAdminReceiver.componentName(context)
+                                        )
+                                        putExtra(
+                                            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                            "Prevents uninstall of BePresent Local during active Strict Mode sessions."
+                                        )
+                                    }
+                                    runCatching { deviceAdminLauncher.launch(intent) }.onFailure {
+                                        Toast.makeText(context, "Unable to open Device Admin", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                                    runCatching {
+                                        dpm.removeActiveAdmin(StrictDeviceAdminReceiver.componentName(context))
+                                        onRefreshPermissions()
+                                    }
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Uninstall Guard",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = when {
+                                    uiState.isDeviceAdminActive && isStrictSessionRunning -> "Active · Locked during Strict Focus"
+                                    uiState.isDeviceAdminActive -> "Active · Tap to deactivate"
+                                    else -> "Device Admin prevents impulsive uninstall"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Text(
+                            text = if (uiState.isDeviceAdminActive) "Active" else "Enable",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = when {
+                                uiState.isDeviceAdminActive && isStrictSessionRunning -> coralColor
+                                uiState.isDeviceAdminActive -> sageColor
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. SYSTEM HEALTH (Permissions & Samsung One UI Battery)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EditorialKicker("SYSTEM HEALTH")
+                    Text(
+                        text = "Refresh",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onRefreshPermissions)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                SectionCard {
+                    PermissionCheckRow(
+                        title = "Usage Access",
+                        subtitle = "Screen time & daily limits",
+                        isGranted = uiState.hasUsageAccess,
+                        onClick = { openUsageAccessSettings(context) }
+                    )
+                    EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    PermissionCheckRow(
+                        title = "Display Over Apps",
+                        subtitle = "Breathing pause & focus shield",
+                        isGranted = uiState.hasOverlayPermission,
+                        onClick = { openOverlaySettings(context) }
+                    )
+                    EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    PermissionCheckRow(
+                        title = "Accessibility Shield",
+                        subtitle = "Installed apps → BePresent Local Shield",
+                        isGranted = uiState.isAccessibilityEnabled,
+                        onClick = { openAccessibilitySettings(context) }
+                    )
+                    EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    PermissionCheckRow(
+                        title = "Unrestricted Battery",
+                        subtitle = "Keep shield active on Samsung One UI",
+                        isGranted = uiState.isBatteryOptimizationIgnored,
+                        onClick = { openBatteryOptimizationSettings(context) }
+                    )
+                    EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
+
+                    PermissionCheckRow(
+                        title = "Notifications",
+                        subtitle = "Evening recap notification",
+                        isGranted = uiState.hasNotificationPermission,
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.hasNotificationPermission) {
+                                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                openNotificationSettings(context)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // 5. APPEARANCE (3-segment Dark / Light / System)
+        item {
+            val currentTheme = settings.resolvedThemeMode()
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                EditorialKicker("APPEARANCE")
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) OledColors.CardSurface else Color(0xFFEBEAE3),
+                    border = BorderStroke(0.5.dp, hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val options = listOf(
+                            ThemeMode.OLED_DARK to "Dark",
+                            ThemeMode.LIGHT to "Light",
+                            ThemeMode.SYSTEM to "System"
+                        )
+                        options.forEach { (mode, title) ->
+                            val selected = currentTheme == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            selected && isDark -> OledColors.IvoryButton
+                                            selected -> Color.White
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                                    .clickable { onUpdateThemeMode(mode) }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Schedule,
-                                    contentDescription = null,
-                                    tint = OledColors.AuraCyan,
-                                    modifier = Modifier.size(18.dp)
-                                )
                                 Text(
-                                    text = "Recap Time",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = when {
+                                        selected && isDark -> OledColors.IvoryOnButton
+                                        selected -> Color(0xFF121417)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. LOCAL BACKUP
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                EditorialKicker("LOCAL BACKUP")
+
+                SectionCard {
+                    Text(
+                        text = "100% on-device. Export or restore your rules and history as JSON anytime.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    exportBackupLauncher.launch("bepresent-local-backup-${LocalDate.now()}.json")
+                                },
+                            shape = CircleShape,
+                            color = if (isDark) OledColors.IvoryButton else Color(0xFF121417)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Export JSON",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDark) OledColors.IvoryOnButton else Color(0xFFF6F5F0)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            border = BorderStroke(0.5.dp, hairline)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "Import JSON",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Text(
-                                text = formatHourMinute(settings.eveningRecapHour, settings.eveningRecapMinute),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = OledColors.AuraCyan
-                            )
                         }
-                    }
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                )
-
-                // Normal Unlock Delay (15s / 20s / 30s)
-                Text(
-                    text = "Normal Unlock Delay",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Countdown required before temporary 5-minute access in Normal mode",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(15, 20, 30).forEach { seconds ->
-                        FilterChip(
-                            selected = settings.normalUnlockDelaySeconds == seconds,
-                            onClick = { onUpdateNormalUnlockDelay(seconds) },
-                            label = { Text("${seconds}s") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = OledColors.AuraCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = OledColors.AuraCyan
-                            )
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Fast Awareness Pause Duration (5s / 8s / 10s)
-                Text(
-                    text = "Fast Awareness Pause Duration",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Breathing circle wait before entering distracting apps during normal hours",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(5, 8, 10).forEach { seconds ->
-                        FilterChip(
-                            selected = settings.pauseDurationSeconds == seconds,
-                            onClick = { onUpdatePauseDuration(seconds) },
-                            label = { Text("${seconds}s") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = OledColors.AuraViolet.copy(alpha = 0.2f),
-                                selectedLabelColor = OledColors.AuraViolet
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Strict Mode Uninstall Guard (Device Admin)
-        item {
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    if (uiState.isDeviceAdminActive) {
-                                        OledColors.AuraCyan.copy(alpha = 0.16f)
-                                    } else {
-                                        OledColors.AuraAmber.copy(alpha = 0.14f)
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                contentDescription = null,
-                                tint = if (uiState.isDeviceAdminActive) OledColors.AuraCyan else OledColors.AuraAmber,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Text(
-                            text = "Strict Mode Uninstall Guard",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    StatusBadgePill(
-                        isReady = uiState.isDeviceAdminActive,
-                        readyText = "Protected",
-                        pendingText = "Off"
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Uses Android Device Admin so BePresent Local cannot be impulsively uninstalled during a Strict Mode session or schedule.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (!uiState.isDeviceAdminActive) {
-                    Button(
-                        onClick = {
-                            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                                putExtra(
-                                    DevicePolicyManager.EXTRA_DEVICE_ADMIN,
-                                    StrictDeviceAdminReceiver.componentName(context)
-                                )
-                                putExtra(
-                                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                                    "Prevents impulsive uninstall of BePresent Local while Strict Mode is active."
-                                )
-                            }
-                            runCatching { deviceAdminLauncher.launch(intent) }.onFailure {
-                                Toast.makeText(context, "Unable to open Device Admin prompt", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = OledColors.AuraCyan,
-                            contentColor = Color(0xFF041016)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Enable Uninstall Guard", fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = {
-                            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-                            runCatching {
-                                dpm.removeActiveAdmin(StrictDeviceAdminReceiver.componentName(context))
-                                onRefreshPermissions()
-                            }
-                        },
-                        enabled = !isStrictSessionRunning,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isStrictSessionRunning) {
-                                MaterialTheme.colorScheme.outlineVariant
-                            } else {
-                                OledColors.AuraCoral.copy(alpha = 0.55f)
-                            }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (isStrictSessionRunning) {
-                                "Locked during active Strict Focus"
-                            } else {
-                                "Deactivate Uninstall Guard"
-                            },
-                            color = if (isStrictSessionRunning) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                OledColors.AuraCoral
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. Permissions & Samsung One UI Battery Health Check
-        item {
-            SectionCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Permissions & One UI Health",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "$permissionReadyCount of 5 checks ready",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (permissionReadyCount == 5) OledColors.AuraCyan else OledColors.AuraAmber
-                        )
-                    }
-                    TextButton(onClick = onRefreshPermissions) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            tint = OledColors.AuraCyan,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Re-check", color = OledColors.AuraCyan)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                SettingsPermissionRow(
-                    icon = Icons.Rounded.QueryStats,
-                    title = "Usage Access",
-                    subtitle = "Accurate screen time, hourly charts & app opens",
-                    isReady = uiState.hasUsageAccess,
-                    onClick = { openUsageAccessSettings(context) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
-                )
-
-                SettingsPermissionRow(
-                    icon = Icons.Rounded.Layers,
-                    title = "Display Over Other Apps",
-                    subtitle = "Shows breathing pause & focus lock screen",
-                    isReady = uiState.hasOverlayPermission,
-                    onClick = { openOverlaySettings(context) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
-                )
-
-                SettingsPermissionRow(
-                    icon = Icons.Rounded.AccessibilityNew,
-                    title = "Accessibility Shield",
-                    subtitle = "Samsung One UI: Installed apps → BePresent Local Shield",
-                    isReady = uiState.isAccessibilityEnabled,
-                    onClick = { openAccessibilitySettings(context) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
-                )
-
-                SettingsPermissionRow(
-                    icon = Icons.Rounded.BatteryChargingFull,
-                    title = "Battery Unrestricted (One UI)",
-                    subtitle = "Prevent Galaxy Device Care from sleeping the shield",
-                    isReady = uiState.isBatteryOptimizationIgnored,
-                    onClick = { openBatteryOptimizationSettings(context) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
-                )
-
-                SettingsPermissionRow(
-                    icon = Icons.Rounded.Notifications,
-                    title = "Notifications",
-                    subtitle = "Evening Recap daily summary notification",
-                    isReady = uiState.hasNotificationPermission,
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.hasNotificationPermission) {
-                            notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            openNotificationSettings(context)
-                        }
-                    }
-                )
-            }
-        }
-
-        // 5. Appearance / Theme Mode
-        item {
-            val currentTheme = settings.resolvedThemeMode()
-            SectionCard {
-                Text(
-                    text = "Appearance",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Calm OLED Dark uses true black to save battery on AMOLED screens.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val options = listOf(
-                        ThemeMode.OLED_DARK to "Calm OLED Dark",
-                        ThemeMode.LIGHT to "Light",
-                        ThemeMode.SYSTEM to "System"
-                    )
-                    options.forEach { (mode, title) ->
-                        FilterChip(
-                            selected = currentTheme == mode,
-                            onClick = { onUpdateThemeMode(mode) },
-                            label = { Text(title) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = OledColors.AuraCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = OledColors.AuraCyan
-                            )
-                        )
-                    }
-                }
-            }
-        }
-
-        // 6. 100% Local JSON Backup
-        item {
-            SectionCard {
-                Text(
-                    text = "100% Local Backup",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Your rules, schedules, streaks, and settings never leave your device. Export or restore a local JSON snapshot anytime.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            val fileName = "bepresent-local-backup-${LocalDate.now()}.json"
-                            exportBackupLauncher.launch(fileName)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = OledColors.AuraCyan,
-                            contentColor = Color(0xFF041016)
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Upload,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Export JSON", fontWeight = FontWeight.SemiBold)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, OledColors.AuraCyan.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = null,
-                            tint = OledColors.AuraCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import JSON", color = OledColors.AuraCyan, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -796,78 +696,26 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsPermissionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    isReady: Boolean,
+private fun StepperIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
-    Row(
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
-            tint = if (isReady) OledColors.AuraCyan else OledColors.AuraAmber,
-            modifier = Modifier.size(22.dp)
+            contentDescription = contentDescription,
+            tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+            modifier = Modifier.size(16.dp)
         )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        StatusBadgePill(
-            isReady = isReady,
-            readyText = "Ready",
-            pendingText = "Fix"
-        )
-    }
-}
-
-@Composable
-private fun StatusBadgePill(
-    isReady: Boolean,
-    readyText: String,
-    pendingText: String
-) {
-    val color = if (isReady) Color(0xFF34D399) else OledColors.AuraAmber
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = color.copy(alpha = 0.16f)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = if (isReady) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = if (isReady) readyText else pendingText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = color
-            )
-        }
     }
 }
 

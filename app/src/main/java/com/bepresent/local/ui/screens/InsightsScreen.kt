@@ -15,16 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.HourglassBottom
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,25 +35,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bepresent.local.data.usage.AppUsageStat
 import com.bepresent.local.data.usage.HistoricalDayPoint
 import com.bepresent.local.data.usage.InstalledAppInfo
+import com.bepresent.local.ui.components.AppIconBadge
 import com.bepresent.local.ui.components.DailyTrendBarChart
 import com.bepresent.local.ui.components.HourlyUsageChart
 import com.bepresent.local.ui.components.SectionCard
 import com.bepresent.local.ui.components.formatMinutes
 import com.bepresent.local.ui.theme.OledColors
+import com.bepresent.local.ui.theme.tabular
 import com.bepresent.local.viewmodel.MainUiState
-import java.util.Locale
 
 private enum class InsightsRange(val label: String) {
     TODAY("Today"),
-    DAYS_7("7 Days"),
-    DAYS_30("30 Days")
+    DAYS_7("7D"),
+    DAYS_30("30D")
 }
 
 @Composable
@@ -66,6 +64,9 @@ fun InsightsScreen(
     onOpenSettings: () -> Unit
 ) {
     var selectedRange by rememberSaveable { mutableStateOf(InsightsRange.TODAY) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val hairline = if (isDark) OledColors.BorderSubtle else OledColors.HairlineLight
+    val amberColor = if (isDark) OledColors.AuraAmber else Color(0xFFB57F2A)
 
     val installedByPkg = remember(uiState.installedApps) {
         uiState.installedApps.associateBy { it.packageName }
@@ -75,10 +76,6 @@ fun InsightsScreen(
     }
 
     val hourlyMinutes = uiState.todayUsage?.hourlyMinutes ?: List(24) { 0 }
-    val peakHourEntry = remember(hourlyMinutes) {
-        hourlyMinutes.withIndex().maxByOrNull { it.value }?.takeIf { it.value > 0 }
-    }
-
     val activeHistory: List<HistoricalDayPoint> = when (selectedRange) {
         InsightsRange.TODAY -> emptyList()
         InsightsRange.DAYS_7 -> uiState.history7d
@@ -88,153 +85,170 @@ fun InsightsScreen(
     val topApps = uiState.todayUsage?.perAppUsage.orEmpty()
     val maxAppMillis = topApps.firstOrNull()?.totalTimeMillis?.coerceAtLeast(1L) ?: 1L
 
+    val todayTotalMinutes = uiState.todayUsage?.totalMinutes ?: 0
+    val todayDistractingMinutes = uiState.todayUsage?.distractingMinutes ?: 0
+    val periodAvgMinutes = remember(activeHistory) {
+        val nonZero = activeHistory.filter { it.totalMinutes > 0 }
+        if (nonZero.isEmpty()) 0 else nonZero.sumOf { it.totalMinutes } / nonZero.size
+    }
+    val periodDaysOnGoal = remember(activeHistory, uiState.settings.dailyGoalMinutes) {
+        activeHistory.count {
+            it.goalMet || (it.totalMinutes > 0 && it.totalMinutes <= uiState.settings.dailyGoalMinutes)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        // Header
+        // Header + Sleek Segmented Pill Control
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
                     text = "Insights",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) OledColors.CardSurface else Color(0xFFEBEAE3),
+                    border = BorderStroke(0.5.dp, hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        InsightsRange.entries.forEach { range ->
+                            val selected = selectedRange == range
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            selected && isDark -> OledColors.IvoryButton
+                                            selected -> Color.White
+                                            else -> Color.Transparent
+                                        }
+                                    )
+                                    .clickable { selectedRange = range }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = range.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = when {
+                                        selected && isDark -> OledColors.IvoryOnButton
+                                        selected -> Color(0xFF121417)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compact Usage Access Nudge if missing
+        if (!uiState.hasUsageAccess) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isDark) OledColors.CardSurface else Color.White,
+                    border = BorderStroke(0.5.dp, amberColor.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenSettings)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(amberColor)
+                        )
+                        Text(
+                            text = "Enable Usage Access to populate charts",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hero Tabular Readout (cleanly on canvas above chart)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                EditorialKicker(
+                    when (selectedRange) {
+                        InsightsRange.TODAY -> "SCREEN TIME TODAY"
+                        InsightsRange.DAYS_7 -> "7-DAY DAILY AVERAGE"
+                        InsightsRange.DAYS_30 -> "30-DAY DAILY AVERAGE"
+                    }
+                )
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = formatMinutes(
+                            if (selectedRange == InsightsRange.TODAY) todayTotalMinutes else periodAvgMinutes
+                        ),
+                        style = MaterialTheme.typography.displayMedium.tabular(),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (selectedRange != InsightsRange.TODAY) {
+                        Text(
+                            text = "/ day",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 7.dp)
+                        )
+                    }
+                }
                 Text(
-                    text = "Local usage patterns, presence wins, and daily progress.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = if (selectedRange == InsightsRange.TODAY) {
+                        "${formatMinutes(todayDistractingMinutes)} distracting · ${formatMinutes(uiState.scoreBreakdown.estimatedMinutesSaved)} saved"
+                    } else {
+                        "$periodDaysOnGoal of ${activeHistory.size} days within ${formatMinutes(uiState.settings.dailyGoalMinutes)} goal"
+                    },
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        // Segmented Toggle: Today | 7 Days | 30 Days
-        item {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    InsightsRange.entries.forEach { range ->
-                        val selected = selectedRange == range
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (selected) OledColors.AuraCyan.copy(alpha = 0.18f) else Color.Transparent
-                                )
-                                .clickable { selectedRange = range }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = range.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) OledColors.AuraCyan else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Usage Access Missing Banner
-        if (!uiState.hasUsageAccess) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = OledColors.AuraAmber.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, OledColors.AuraAmber.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable(onClick = onOpenSettings)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = OledColors.AuraAmber,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Grant Usage Access in Settings to view exact hourly charts and top app screen time.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        }
-
-        // Chart Card (HourlyUsageChart for Today, DailyTrendBarChart for 7d/30d)
+        // Interactive Chart Surface
         item {
             SectionCard {
                 when (selectedRange) {
                     InsightsRange.TODAY -> {
-                        val totalMins = uiState.todayUsage?.totalMinutes ?: 0
-                        val distractingMins = uiState.todayUsage?.distractingMinutes ?: 0
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Hourly Activity (Today)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "${formatMinutes(totalMins)} total • ${formatMinutes(distractingMins)} distracting",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            if (peakHourEntry != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = OledColors.AuraBlue.copy(alpha = 0.15f)
-                                ) {
-                                    Text(
-                                        text = String.format(
-                                            Locale.US,
-                                            "Peak %02d:00 (%dm)",
-                                            peakHourEntry.index,
-                                            peakHourEntry.value
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = OledColors.AuraBlue,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
                         HourlyUsageChart(
                             hourlyMinutes = hourlyMinutes,
                             modifier = Modifier.fillMaxWidth()
@@ -242,56 +256,6 @@ fun InsightsScreen(
                     }
 
                     InsightsRange.DAYS_7, InsightsRange.DAYS_30 -> {
-                        val nonZeroDays = activeHistory.filter { it.totalMinutes > 0 }
-                        val avgMinutes = if (nonZeroDays.isNotEmpty()) {
-                            nonZeroDays.sumOf { it.totalMinutes } / nonZeroDays.size
-                        } else {
-                            0
-                        }
-                        val daysMet = activeHistory.count {
-                            it.goalMet || (it.totalMinutes > 0 && it.totalMinutes <= uiState.settings.dailyGoalMinutes)
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Column {
-                                Text(
-                                    text = if (selectedRange == InsightsRange.DAYS_7) {
-                                        "7-Day Screen Time Trend"
-                                    } else {
-                                        "30-Day Screen Time Trend"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Daily avg ${formatMinutes(avgMinutes)} • Goal ${formatMinutes(uiState.settings.dailyGoalMinutes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = OledColors.AuraCyan.copy(alpha = 0.15f)
-                            ) {
-                                Text(
-                                    text = "$daysMet/${activeHistory.size} on goal",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = OledColors.AuraCyan,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
                         DailyTrendBarChart(
                             points = activeHistory,
                             goalMinutes = uiState.settings.dailyGoalMinutes,
@@ -302,109 +266,107 @@ fun InsightsScreen(
             }
         }
 
-        // Summary Metric Cards (2x2 Grid)
+        // Minimal 2×2 Metric Strip (single unified card with hairline grid)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Presence Summary",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                EditorialKicker("TODAY'S SIGNALS")
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    InsightMetricCard(
-                        icon = Icons.Rounded.PhoneAndroid,
-                        accent = OledColors.AuraBlue,
-                        title = "Phone Pickups",
-                        value = uiState.todayPickups.toString(),
-                        caption = "unlocks today",
-                        modifier = Modifier.weight(1f)
-                    )
-                    InsightMetricCard(
-                        icon = Icons.Rounded.AutoAwesome,
-                        accent = OledColors.AuraCyan,
-                        title = "\"Stay Present\" Wins",
-                        value = uiState.todayStayPresentCount.toString(),
-                        caption = "mindful exits today",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                SectionCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MetricGridCell(
+                            label = "PICKUPS",
+                            value = uiState.todayPickups.toString(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(0.5.dp)
+                                .height(42.dp)
+                                .background(hairline)
+                        )
+                        MetricGridCell(
+                            label = "RESISTED",
+                            value = uiState.todayStayPresentCount.toString(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 16.dp)
+                        )
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    InsightMetricCard(
-                        icon = Icons.Rounded.CenterFocusStrong,
-                        accent = OledColors.AuraViolet,
-                        title = "Focus Completed",
-                        value = formatMinutes(uiState.todayFocusMinutes),
-                        caption = "deep focus today",
-                        modifier = Modifier.weight(1f)
-                    )
-                    InsightMetricCard(
-                        icon = Icons.Rounded.HourglassBottom,
-                        accent = OledColors.AuraAmber,
-                        title = "Est. Time Saved",
-                        value = formatMinutes(uiState.scoreBreakdown.estimatedMinutesSaved),
-                        caption = "vs ${formatMinutes(uiState.settings.baselineDailyMinutes)} baseline",
-                        modifier = Modifier.weight(1f)
-                    )
+                    EditorialHairline(modifier = Modifier.padding(vertical = 14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MetricGridCell(
+                            label = "FOCUS",
+                            value = formatMinutes(uiState.todayFocusMinutes),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(0.5.dp)
+                                .height(42.dp)
+                                .background(hairline)
+                        )
+                        MetricGridCell(
+                            label = "SAVED",
+                            value = formatMinutes(uiState.scoreBreakdown.estimatedMinutesSaved),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 16.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Top Apps Usage List
+        // Top Apps List (Real app icons + thin proportional usage bar)
         item {
-            SectionCard {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Top Apps Today",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${topApps.size} used",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    EditorialKicker("TOP APPS TODAY")
+                    if (topApps.isNotEmpty()) {
+                        Text(
+                            text = "${topApps.size} used",
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (topApps.isEmpty()) {
-                    Text(
-                        text = if (uiState.hasUsageAccess) {
-                            "No significant app usage recorded yet today."
-                        } else {
-                            "Enable Usage Access in Settings to see per-app usage and open counts."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    val displayedApps = topApps.take(15)
-                    displayedApps.forEachIndexed { index, stat ->
-                        TopAppUsageRow(
-                            stat = stat,
-                            installedInfo = installedByPkg[stat.packageName],
-                            isDistracting = stat.packageName in distractingPkgs,
-                            relativeFraction = (stat.totalTimeMillis.toFloat() / maxAppMillis.toFloat()).coerceIn(0.03f, 1f)
+                SectionCard {
+                    if (topApps.isEmpty()) {
+                        Text(
+                            text = if (uiState.hasUsageAccess) {
+                                "No app usage recorded yet today."
+                            } else {
+                                "Grant Usage Access in Settings to view per-app time."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (index < displayedApps.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.30f)
+                    } else {
+                        val displayedApps = topApps.take(15)
+                        displayedApps.forEachIndexed { index, stat ->
+                            TopAppEditorialRow(
+                                stat = stat,
+                                installedInfo = installedByPkg[stat.packageName],
+                                isDistracting = stat.packageName in distractingPkgs,
+                                relativeFraction = (stat.totalTimeMillis.toFloat() / maxAppMillis.toFloat())
+                                    .coerceIn(0.03f, 1f)
                             )
+                            if (index < displayedApps.lastIndex) {
+                                EditorialHairline(modifier = Modifier.padding(start = 48.dp, top = 12.dp, bottom = 12.dp))
+                            }
                         }
                     }
                 }
@@ -414,150 +376,114 @@ fun InsightsScreen(
 }
 
 @Composable
-private fun InsightMetricCard(
-    icon: ImageVector,
-    accent: Color,
-    title: String,
+private fun MetricGridCell(
+    label: String,
     value: String,
-    caption: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
-        modifier = modifier
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(accent.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Text(
-                text = caption,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                letterSpacing = 1.2.sp
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall.tabular(),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
     }
 }
 
 @Composable
-private fun TopAppUsageRow(
+private fun TopAppEditorialRow(
     stat: AppUsageStat,
     installedInfo: InstalledAppInfo?,
     isDistracting: Boolean,
     relativeFraction: Float
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val barColor = when {
+        isDistracting && isDark -> OledColors.AuraCoral
+        isDistracting -> Color(0xFFC25252)
+        isDark -> OledColors.AuraCyan
+        else -> Color(0xFF2A7A5F)
+    }
     val timeLabel = if (stat.totalMinutes > 0) formatMinutes(stat.totalMinutes) else "<1m"
     val openLabel = if (stat.openCount == 1) "1 open" else "${stat.openCount} opens"
-    val barColor = if (isDistracting) OledColors.AuraCoral else OledColors.AuraCyan
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        AppIconBadge(
+            icon = installedInfo?.icon,
+            appName = stat.displayName,
+            size = 36.dp
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            AppIconBadge(
-                icon = installedInfo?.icon,
-                displayName = stat.displayName,
-                packageKey = stat.packageName,
-                size = 38.dp
-            )
-
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = stat.displayName,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (isDistracting) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = OledColors.AuraCoral.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = "Distracting",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OledColors.AuraCoral,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = "· $openLabel",
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Text(
-                    text = openLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = timeLabel,
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            Text(
-                text = timeLabel,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(relativeFraction)
-                    .height(6.dp)
+                    .fillMaxWidth()
+                    .height(3.dp)
                     .clip(CircleShape)
-                    .background(barColor.copy(alpha = 0.85f))
-            )
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(relativeFraction)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(barColor.copy(alpha = 0.82f))
+                )
+            }
         }
     }
 }

@@ -1,7 +1,6 @@
 package com.bepresent.local.ui.screens
 
 import android.Manifest
-import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -10,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,30 +26,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AccessibilityNew
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Spa
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +45,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,21 +60,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.ui.unit.sp
 import com.bepresent.local.data.usage.InstalledAppInfo
 import com.bepresent.local.data.usage.UsageStatsRepository
+import com.bepresent.local.ui.components.AppIconBadge
+import com.bepresent.local.ui.components.PrimaryPillButton
 import com.bepresent.local.ui.components.SectionCard
 import com.bepresent.local.ui.components.formatMinutes
 import com.bepresent.local.ui.theme.OledColors
+import com.bepresent.local.ui.theme.tabular
 import com.bepresent.local.viewmodel.MainUiState
 import kotlin.math.roundToInt
 
@@ -102,13 +89,14 @@ fun OnboardingScreen(
     var selectedPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
     var hasAutoSelectedStarters by rememberSaveable { mutableStateOf(false) }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
     LaunchedEffect(uiState.installedApps) {
         if (!hasAutoSelectedStarters && uiState.installedApps.isNotEmpty()) {
-            val suggested = uiState.installedApps
+            selectedPackages = uiState.installedApps
                 .filter { it.isMihon || it.isSuggestedDistracting }
                 .map { it.packageName }
                 .toSet()
-            selectedPackages = suggested
             hasAutoSelectedStarters = true
         }
     }
@@ -119,60 +107,57 @@ fun OnboardingScreen(
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        // Top Navigation & Step Indicator
+        // Minimal top progress bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (currentStep > 0) {
-                IconButton(onClick = { currentStep -= 1 }) {
+                IconButton(
+                    onClick = { currentStep -= 1 },
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onBackground
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             } else {
-                Spacer(modifier = Modifier.size(48.dp))
+                Spacer(modifier = Modifier.size(36.dp))
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 repeat(3) { step ->
-                    val active = step == currentStep
-                    val completed = step < currentStep
+                    val filled = step <= currentStep
                     Box(
                         modifier = Modifier
-                            .height(6.dp)
-                            .width(if (active) 28.dp else 10.dp)
+                            .weight(1f)
+                            .height(2.5.dp)
                             .clip(CircleShape)
                             .background(
-                                when {
-                                    active -> OledColors.AuraCyan
-                                    completed -> OledColors.AuraBlue.copy(alpha = 0.75f)
-                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                if (filled) {
+                                    MaterialTheme.colorScheme.onBackground
+                                } else {
+                                    if (isDark) Color(0x1EFFFFFF) else Color(0x18000000)
                                 }
                             )
                     )
                 }
             }
 
-            Text(
-                text = "${currentStep + 1} / 3",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 8.dp)
-            )
+            Spacer(modifier = Modifier.size(36.dp))
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
-        // Main Step Content
         AnimatedContent(
             targetState = currentStep,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -204,64 +189,30 @@ fun OnboardingScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Bottom Primary CTA
         if (currentStep < 2) {
-            Button(
-                onClick = { currentStep += 1 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = OledColors.AuraCyan,
-                    contentColor = Color(0xFF041016)
-                )
-            ) {
-                Text(
-                    text = if (currentStep == 0) "Choose Apps to Shield" else "Set Up Permissions",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            PrimaryPillButton(
+                text = "Continue",
+                onClick = { currentStep += 1 }
+            )
         } else {
-            val allCriticalGranted = uiState.hasUsageAccess &&
+            val allCoreGranted = uiState.hasUsageAccess &&
                 uiState.hasOverlayPermission &&
                 uiState.isAccessibilityEnabled
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Button(
-                    onClick = { onCompleteOnboarding(dailyGoalMinutes, selectedPackages) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = OledColors.AuraCyan,
-                        contentColor = Color(0xFF041016)
-                    )
-                ) {
-                    Text(
-                        text = if (allCriticalGranted) "Start Being Present" else "Continue to BePresent",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                if (!allCriticalGranted) {
+                PrimaryPillButton(
+                    text = if (allCoreGranted) "Enter BePresent" else "Continue",
+                    onClick = { onCompleteOnboarding(dailyGoalMinutes, selectedPackages) }
+                )
+                if (!allCoreGranted) {
                     TextButton(
                         onClick = { onCompleteOnboarding(dailyGoalMinutes, selectedPackages) }
                     ) {
                         Text(
-                            text = "You can finish any skipped permissions later in Settings",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Finish permissions later in Settings",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -278,100 +229,66 @@ private fun OnboardingGoalStep(
     onGoalChanged: (Int) -> Unit
 ) {
     val presets = listOf(90, 120, 150, 180, 240)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Luminous Calm Header Badge
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            OledColors.AuraCyan.copy(alpha = 0.35f),
-                            OledColors.AuraBlue.copy(alpha = 0.16f),
-                            Color.Transparent
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Spa,
-                contentDescription = null,
-                tint = OledColors.AuraCyan,
-                modifier = Modifier.size(36.dp)
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            EditorialKicker("BEPRESENT LOCAL")
             Text(
-                text = "Welcome to\nBePresent Local",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
+                text = "Reclaim quiet,\nintentional time.",
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontSize = 34.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = (-1.1).sp
+                ),
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Reclaim calm, intentional phone habits. 100% private and local on your phone — no accounts, no cloud, no subscriptions.",
+                text = "100% private and local on your phone. No accounts, no cloud.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         SectionCard {
-            Text(
-                text = "Daily Screen-Time Goal",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Your Present Score and daily streaks calibrate around this target.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
+            EditorialKicker("DAILY SCREEN-TIME GOAL")
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = formatMinutes(dailyGoalMinutes),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = OledColors.AuraCyan
+                    style = MaterialTheme.typography.displayMedium.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "per day",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 6.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Slider(
                 value = dailyGoalMinutes.toFloat(),
                 onValueChange = { raw ->
-                    val snapped = ((raw / 15f).roundToInt() * 15).coerceIn(30, 480)
-                    onGoalChanged(snapped)
+                    onGoalChanged(((raw / 15f).roundToInt() * 15).coerceIn(30, 480))
                 },
                 valueRange = 30f..480f,
                 colors = SliderDefaults.colors(
-                    thumbColor = OledColors.AuraCyan,
-                    activeTrackColor = OledColors.AuraCyan,
-                    inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    thumbColor = if (isDark) OledColors.IvoryButton else Color(0xFF121417),
+                    activeTrackColor = if (isDark) OledColors.IvoryButton else Color(0xFF121417),
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                 )
             )
 
@@ -381,38 +298,31 @@ private fun OnboardingGoalStep(
             ) {
                 Text(
                     text = "30m",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
                     text = "8h",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 presets.forEach { preset ->
-                    val selected = dailyGoalMinutes == preset
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onGoalChanged(preset) },
-                        label = { Text(formatMinutes(preset)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = OledColors.AuraCyan.copy(alpha = 0.2f),
-                            selectedLabelColor = OledColors.AuraCyan
-                        )
+                    EditorialChoicePill(
+                        text = formatMinutes(preset),
+                        selected = dailyGoalMinutes == preset,
+                        onClick = { onGoalChanged(preset) }
                     )
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
@@ -423,6 +333,9 @@ private fun OnboardingStarterAppsStep(
     onTogglePackage: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val cardBg = if (isDark) OledColors.CardSurface else Color.White
+    val hairline = if (isDark) OledColors.BorderSubtle else OledColors.HairlineLight
 
     val filteredApps = remember(installedApps, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -446,18 +359,18 @@ private fun OnboardingStarterAppsStep(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            EditorialKicker("STARTER APPS")
             Text(
-                text = "Pick Starter Apps",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
+                text = "Choose apps to pause",
+                style = MaterialTheme.typography.headlineLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Selected apps get a gentle 5-second Fast Awareness Pause and pause automatically during Focus Sessions. Mihon, Instagram, and YouTube are highlighted first.",
-                style = MaterialTheme.typography.bodySmall,
+                text = "${selectedPackages.size} selected · Mindful breathing before opening.",
+                style = MaterialTheme.typography.bodySmall.tabular(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -465,131 +378,118 @@ private fun OnboardingStarterAppsStep(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search installed apps...") },
+            placeholder = {
+                Text(
+                    text = "Search apps",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
                 )
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = OledColors.AuraCyan,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                unfocusedBorderColor = hairline,
+                focusedContainerColor = cardBg,
+                unfocusedContainerColor = cardBg
             ),
             modifier = Modifier.fillMaxWidth()
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(20.dp),
+            color = cardBg,
+            border = BorderStroke(0.5.dp, hairline)
         ) {
-            Text(
-                text = "${selectedPackages.size} selected",
-                style = MaterialTheme.typography.labelMedium,
-                color = OledColors.AuraCyan,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = "You can customize per-app limits anytime",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+            if (filteredApps.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (installedApps.isEmpty()) "Loading installed apps..." else "No matching apps",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    itemsIndexed(filteredApps, key = { _, app -> app.packageName }) { index, app ->
+                        val isSelected = app.packageName in selectedPackages
+                        val tag = when {
+                            app.isMihon -> "Mihon"
+                            app.packageName == UsageStatsRepository.PKG_INSTAGRAM -> "Suggested"
+                            app.packageName == UsageStatsRepository.PKG_YOUTUBE -> "Suggested"
+                            app.isSuggestedDistracting -> "Suggested"
+                            else -> null
+                        }
 
-        if (filteredApps.isEmpty()) {
-            SectionCard {
-                Text(
-                    text = if (installedApps.isEmpty()) {
-                        "Loading installed apps..."
-                    } else {
-                        "No apps match \"$searchQuery\"."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 8.dp)
-            ) {
-                items(filteredApps, key = { it.packageName }) { app ->
-                    val isSelected = app.packageName in selectedPackages
-                    val highlightTag = when {
-                        app.isMihon -> "Mihon • Quick Shield Ready"
-                        app.packageName == UsageStatsRepository.PKG_INSTAGRAM -> "Suggested • Reels Blocker"
-                        app.packageName == UsageStatsRepository.PKG_YOUTUBE -> "Suggested • Shorts Blocker"
-                        app.isSuggestedDistracting -> "Suggested"
-                        else -> null
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) {
-                            OledColors.AuraCyan.copy(alpha = 0.10f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isSelected) {
-                                OledColors.AuraCyan.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onTogglePackage(app.packageName) }
-                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .clickable { onTogglePackage(app.packageName) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             AppIconBadge(
                                 icon = app.icon,
-                                displayName = app.displayName,
-                                packageKey = app.packageName,
-                                size = 40.dp
+                                appName = app.displayName,
+                                size = 38.dp
                             )
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = app.displayName,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (highlightTag != null) {
+                                if (tag != null) {
                                     Text(
-                                        text = highlightTag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (app.isMihon) OledColors.AuraViolet else OledColors.AuraCyan
+                                        text = tag,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (app.isMihon) {
+                                            if (isDark) OledColors.AuraCyan else Color(0xFF2A7A5F)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                             }
 
                             Box(
                                 modifier = Modifier
-                                    .size(26.dp)
+                                    .size(24.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isSelected) OledColors.AuraCyan else Color.Transparent
+                                        when {
+                                            isSelected && isDark -> OledColors.IvoryButton
+                                            isSelected -> Color(0xFF121417)
+                                            else -> Color.Transparent
+                                        }
                                     )
                                     .let { mod ->
                                         if (!isSelected) {
-                                            mod.background(MaterialTheme.colorScheme.surfaceVariant)
+                                            mod.background(
+                                                if (isDark) Color(0x12FFFFFF) else Color(0x0E000000)
+                                            )
                                         } else mod
                                     },
                                 contentAlignment = Alignment.Center
@@ -598,11 +498,15 @@ private fun OnboardingStarterAppsStep(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "Selected",
-                                        tint = Color(0xFF041016),
-                                        modifier = Modifier.size(16.dp)
+                                        tint = if (isDark) OledColors.IvoryOnButton else Color.White,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
+                        }
+
+                        if (index < filteredApps.lastIndex) {
+                            EditorialHairline(modifier = Modifier.padding(start = 66.dp, end = 16.dp))
                         }
                     }
                 }
@@ -635,245 +539,219 @@ private fun OnboardingPermissionsStep(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Enable Local Shield",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Tap each permission once so BePresent works seamlessly on Samsung One UI.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (grantedCount == 5) {
-                    OledColors.AuraCyan.copy(alpha = 0.16f)
-                } else {
-                    OledColors.AuraAmber.copy(alpha = 0.14f)
-                }
-            ) {
-                Text(
-                    text = "$grantedCount / 5",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (grantedCount == 5) OledColors.AuraCyan else OledColors.AuraAmber,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            EditorialKicker("PERMISSIONS · $grantedCount OF 5 READY")
+            Text(
+                text = "Local shield access",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "Grant once so pauses and focus locks work reliably.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
-        OnboardingPermissionRow(
-            icon = Icons.Rounded.QueryStats,
-            title = "Usage Access",
-            subtitle = "Reads exact screen time, daily limits, and app opens locally.",
-            isGranted = uiState.hasUsageAccess,
-            onClick = { openUsageAccessSettings(context) }
-        )
+        SectionCard {
+            PermissionCheckRow(
+                title = "Usage Access",
+                subtitle = "Screen time & app limits",
+                isGranted = uiState.hasUsageAccess,
+                onClick = { openUsageAccessSettings(context) }
+            )
+            EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
 
-        OnboardingPermissionRow(
-            icon = Icons.Rounded.Layers,
-            title = "Display Over Other Apps",
-            subtitle = "Shows the calm 5-second breathing pause and focus shield.",
-            isGranted = uiState.hasOverlayPermission,
-            onClick = { openOverlaySettings(context) }
-        )
+            PermissionCheckRow(
+                title = "Display Over Apps",
+                subtitle = "Breathing pause & focus shield",
+                isGranted = uiState.hasOverlayPermission,
+                onClick = { openOverlaySettings(context) }
+            )
+            EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
 
-        OnboardingPermissionRow(
-            icon = Icons.Rounded.AccessibilityNew,
-            title = "Accessibility Shield",
-            subtitle = "On Samsung One UI: tap Installed apps → BePresent Local Shield → On.",
-            isGranted = uiState.isAccessibilityEnabled,
-            onClick = { openAccessibilitySettings(context) }
-        )
+            PermissionCheckRow(
+                title = "Accessibility Shield",
+                subtitle = "Installed apps → BePresent Local Shield",
+                isGranted = uiState.isAccessibilityEnabled,
+                onClick = { openAccessibilitySettings(context) }
+            )
+            EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
 
-        OnboardingPermissionRow(
-            icon = Icons.Rounded.BatteryChargingFull,
-            title = "Unrestricted Battery (One UI)",
-            subtitle = "Prevents Galaxy Device Care from putting your Focus shield to sleep.",
-            isGranted = uiState.isBatteryOptimizationIgnored,
-            onClick = { openBatteryOptimizationSettings(context) }
-        )
+            PermissionCheckRow(
+                title = "Unrestricted Battery",
+                subtitle = "Keep shield active on Samsung One UI",
+                isGranted = uiState.isBatteryOptimizationIgnored,
+                onClick = { openBatteryOptimizationSettings(context) }
+            )
+            EditorialHairline(modifier = Modifier.padding(vertical = 12.dp))
 
-        OnboardingPermissionRow(
-            icon = Icons.Rounded.Notifications,
-            title = "Evening Recap Notifications",
-            subtitle = "Optional calm daily check-in with your Present Score and streak.",
-            isGranted = uiState.hasNotificationPermission,
-            onClick = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.hasNotificationPermission) {
-                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    openNotificationSettings(context)
+            PermissionCheckRow(
+                title = "Notifications",
+                subtitle = "Optional evening recap",
+                isGranted = uiState.hasNotificationPermission,
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.hasNotificationPermission) {
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        openNotificationSettings(context)
+                    }
                 }
-            }
-        )
-
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = OledColors.AuraBlue,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = "Strict Mode Uninstall Guard can also be enabled later in Settings → Security.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            )
         }
     }
 }
 
 @Composable
-private fun OnboardingPermissionRow(
-    icon: ImageVector,
+internal fun PermissionCheckRow(
     title: String,
     subtitle: String,
     isGranted: Boolean,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isGranted) {
-                OledColors.AuraCyan.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-            }
-        ),
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sageColor = if (isDark) OledColors.AuraCyan else Color(0xFF2A7A5F)
+    val amberColor = if (isDark) OledColors.AuraAmber else Color(0xFFB57F2A)
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (isGranted) {
-                            OledColors.AuraCyan.copy(alpha = 0.16f)
-                        } else {
-                            OledColors.AuraAmber.copy(alpha = 0.14f)
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isGranted) OledColors.AuraCyan else OledColors.AuraAmber,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (isGranted) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Granted",
-                    tint = OledColors.AuraCyan,
-                    modifier = Modifier.size(22.dp)
-                )
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = OledColors.AuraAmber.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "Enable",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OledColors.AuraAmber,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
+        if (isGranted) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Enabled",
+                tint = sageColor,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            Text(
+                text = "Enable",
+                style = MaterialTheme.typography.labelMedium,
+                color = amberColor,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
 
 @Composable
-internal fun AppIconBadge(
-    icon: Drawable?,
-    displayName: String,
-    packageKey: String,
-    size: Dp = 40.dp
+internal fun EditorialKicker(
+    text: String,
+    modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(packageKey, icon) {
-        icon?.let {
-            runCatching { it.toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
-        }
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 11.sp,
+            letterSpacing = 1.25.sp,
+            fontWeight = FontWeight.Medium
+        ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier
+    )
+}
+
+@Composable
+internal fun EditorialHairline(modifier: Modifier = Modifier) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    HorizontalDivider(
+        modifier = modifier,
+        thickness = 0.5.dp,
+        color = if (isDark) OledColors.BorderSubtle else OledColors.HairlineLight
+    )
+}
+
+@Composable
+internal fun EditorialChoicePill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    destructive: Boolean = false
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bg = when {
+        selected && destructive -> if (isDark) OledColors.AuraCoral else Color(0xFFC25252)
+        selected && isDark -> OledColors.IvoryButton
+        selected -> Color(0xFF121417)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val fg = when {
+        selected && destructive -> if (isDark) Color(0xFF170909) else Color.White
+        selected && isDark -> OledColors.IvoryOnButton
+        selected -> Color(0xFFF6F5F0)
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = displayName,
-            modifier = Modifier
-                .size(size)
-                .clip(RoundedCornerShape(12.dp))
+    Surface(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = CircleShape,
+        color = bg,
+        tonalElevation = 0.dp
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.tabular(),
+            color = fg,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            maxLines = 1
         )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(RoundedCornerShape(12.dp))
-                .background(OledColors.AuraBlue.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = displayName.firstOrNull()?.uppercase() ?: "?",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = OledColors.AuraCyan
-            )
-        }
     }
 }
+
+@Composable
+internal fun EditorialSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    destructive: Boolean = false
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val checkedTrack = when {
+        destructive -> if (isDark) OledColors.AuraCoral else Color(0xFFC25252)
+        else -> if (isDark) OledColors.AuraCyan else Color(0xFF2A7A5F)
+    }
+    val checkedThumb = if (isDark) Color(0xFF0A0B0E) else Color.White
+
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = checkedThumb,
+            checkedTrackColor = checkedTrack,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            uncheckedBorderColor = Color.Transparent
+        )
+    )
+}
+
+internal fun editorialSheetBackground(isDark: Boolean): Color =
+    if (isDark) OledColors.MidnightBg else Color(0xFFFAF9F6)
