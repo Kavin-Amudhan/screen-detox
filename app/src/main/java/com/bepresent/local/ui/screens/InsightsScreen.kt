@@ -52,10 +52,10 @@ import com.bepresent.local.ui.theme.OledColors
 import com.bepresent.local.ui.theme.tabular
 import com.bepresent.local.viewmodel.MainUiState
 
-private enum class InsightsRange(val label: String) {
+private enum class StatsRange(val label: String) {
     TODAY("Today"),
-    DAYS_7("7D"),
-    DAYS_30("30D")
+    DAYS_7("7 Days"),
+    DAYS_30("30 Days")
 }
 
 @Composable
@@ -63,7 +63,7 @@ fun InsightsScreen(
     uiState: MainUiState,
     onOpenSettings: () -> Unit
 ) {
-    var selectedRange by rememberSaveable { mutableStateOf(InsightsRange.TODAY) }
+    var selectedRange by rememberSaveable { mutableStateOf(StatsRange.TODAY) }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val hairline = if (isDark) OledColors.BorderSubtle else OledColors.HairlineLight
     val amberColor = if (isDark) OledColors.AuraAmber else Color(0xFFB57F2A)
@@ -71,15 +71,15 @@ fun InsightsScreen(
     val installedByPkg = remember(uiState.installedApps) {
         uiState.installedApps.associateBy { it.packageName }
     }
-    val distractingPkgs = remember(uiState.monitoredApps) {
-        uiState.monitoredApps.filter { it.isDistracting && !it.alwaysExempt }.map { it.packageName }.toSet()
+    val guardedPkgs = remember(uiState.monitoredApps) {
+        uiState.monitoredApps.map { it.packageName }.toSet()
     }
 
     val hourlyMinutes = uiState.todayUsage?.hourlyMinutes ?: List(24) { 0 }
     val activeHistory: List<HistoricalDayPoint> = when (selectedRange) {
-        InsightsRange.TODAY -> emptyList()
-        InsightsRange.DAYS_7 -> uiState.history7d
-        InsightsRange.DAYS_30 -> uiState.history30d
+        StatsRange.TODAY -> emptyList()
+        StatsRange.DAYS_7 -> uiState.history7d
+        StatsRange.DAYS_30 -> uiState.history30d
     }
 
     val topApps = uiState.todayUsage?.perAppUsage.orEmpty()
@@ -105,11 +105,11 @@ fun InsightsScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        // Header + Sleek Segmented Pill Control
+        // Title + Segmented Pill Control: Today | 7 Days | 30 Days
         item {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
-                    text = "Insights",
+                    text = "Stats",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
@@ -126,7 +126,7 @@ fun InsightsScreen(
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        InsightsRange.entries.forEach { range ->
+                        StatsRange.entries.forEach { range ->
                             val selected = selectedRange == range
                             Box(
                                 modifier = Modifier
@@ -175,7 +175,7 @@ fun InsightsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -186,7 +186,7 @@ fun InsightsScreen(
                                 .background(amberColor)
                         )
                         Text(
-                            text = "Enable Usage Access to populate charts",
+                            text = "Allow app usage access in Settings to see charts",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
@@ -202,14 +202,14 @@ fun InsightsScreen(
             }
         }
 
-        // Hero Tabular Readout (cleanly on canvas above chart)
+        // Big Hero Tabular Screen-Time Readout
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 EditorialKicker(
                     when (selectedRange) {
-                        InsightsRange.TODAY -> "SCREEN TIME TODAY"
-                        InsightsRange.DAYS_7 -> "7-DAY DAILY AVERAGE"
-                        InsightsRange.DAYS_30 -> "30-DAY DAILY AVERAGE"
+                        StatsRange.TODAY -> "SCREEN TIME TODAY"
+                        StatsRange.DAYS_7 -> "7-DAY DAILY AVERAGE"
+                        StatsRange.DAYS_30 -> "30-DAY DAILY AVERAGE"
                     }
                 )
                 Row(
@@ -218,12 +218,12 @@ fun InsightsScreen(
                 ) {
                     Text(
                         text = formatMinutes(
-                            if (selectedRange == InsightsRange.TODAY) todayTotalMinutes else periodAvgMinutes
+                            if (selectedRange == StatsRange.TODAY) todayTotalMinutes else periodAvgMinutes
                         ),
                         style = MaterialTheme.typography.displayMedium.tabular(),
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    if (selectedRange != InsightsRange.TODAY) {
+                    if (selectedRange != StatsRange.TODAY) {
                         Text(
                             text = "/ day",
                             style = MaterialTheme.typography.bodyMedium,
@@ -233,8 +233,8 @@ fun InsightsScreen(
                     }
                 }
                 Text(
-                    text = if (selectedRange == InsightsRange.TODAY) {
-                        "${formatMinutes(todayDistractingMinutes)} distracting · ${formatMinutes(uiState.scoreBreakdown.estimatedMinutesSaved)} saved"
+                    text = if (selectedRange == StatsRange.TODAY) {
+                        "${formatMinutes(todayDistractingMinutes)} on guarded apps · ${formatMinutes(uiState.scoreBreakdown.estimatedMinutesSaved)} saved"
                     } else {
                         "$periodDaysOnGoal of ${activeHistory.size} days within ${formatMinutes(uiState.settings.dailyGoalMinutes)} goal"
                     },
@@ -244,18 +244,18 @@ fun InsightsScreen(
             }
         }
 
-        // Interactive Chart Surface
+        // Interactive Chart Card
         item {
             SectionCard {
                 when (selectedRange) {
-                    InsightsRange.TODAY -> {
+                    StatsRange.TODAY -> {
                         HourlyUsageChart(
                             hourlyMinutes = hourlyMinutes,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
 
-                    InsightsRange.DAYS_7, InsightsRange.DAYS_30 -> {
+                    StatsRange.DAYS_7, StatsRange.DAYS_30 -> {
                         DailyTrendBarChart(
                             points = activeHistory,
                             goalMinutes = uiState.settings.dailyGoalMinutes,
@@ -266,66 +266,62 @@ fun InsightsScreen(
             }
         }
 
-        // Minimal 2×2 Metric Strip (single unified card with hairline grid)
+        // Minimal 2×2 Hairline Summary Card: Pickups, Stayed Present, Streak, Time Saved
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                EditorialKicker("TODAY'S SIGNALS")
+            SectionCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatsGridCell(
+                        label = "PICKUPS",
+                        value = uiState.todayPickups.toString(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(0.5.dp)
+                            .height(42.dp)
+                            .background(hairline)
+                    )
+                    StatsGridCell(
+                        label = "STAYED PRESENT",
+                        value = uiState.todayStayPresentCount.toString(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp)
+                    )
+                }
 
-                SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        MetricGridCell(
-                            label = "PICKUPS",
-                            value = uiState.todayPickups.toString(),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(0.5.dp)
-                                .height(42.dp)
-                                .background(hairline)
-                        )
-                        MetricGridCell(
-                            label = "RESISTED",
-                            value = uiState.todayStayPresentCount.toString(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 16.dp)
-                        )
-                    }
+                EditorialHairline(modifier = Modifier.padding(vertical = 14.dp))
 
-                    EditorialHairline(modifier = Modifier.padding(vertical = 14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        MetricGridCell(
-                            label = "FOCUS",
-                            value = formatMinutes(uiState.todayFocusMinutes),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(0.5.dp)
-                                .height(42.dp)
-                                .background(hairline)
-                        )
-                        MetricGridCell(
-                            label = "SAVED",
-                            value = formatMinutes(uiState.scoreBreakdown.estimatedMinutesSaved),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 16.dp)
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatsGridCell(
+                        label = "STREAK",
+                        value = "${uiState.currentStreak}d",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(0.5.dp)
+                            .height(42.dp)
+                            .background(hairline)
+                    )
+                    StatsGridCell(
+                        label = "TIME SAVED",
+                        value = formatMinutes(uiState.scoreBreakdown.estimatedMinutesSaved),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp)
+                    )
                 }
             }
         }
 
-        // Top Apps List (Real app icons + thin proportional usage bar)
+        // Most Used Today Unified List
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -333,10 +329,10 @@ fun InsightsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    EditorialKicker("TOP APPS TODAY")
+                    EditorialKicker("MOST USED TODAY")
                     if (topApps.isNotEmpty()) {
                         Text(
-                            text = "${topApps.size} used",
+                            text = "${topApps.size} apps",
                             style = MaterialTheme.typography.bodySmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -349,7 +345,7 @@ fun InsightsScreen(
                             text = if (uiState.hasUsageAccess) {
                                 "No app usage recorded yet today."
                             } else {
-                                "Grant Usage Access in Settings to view per-app time."
+                                "Turn on app usage access in Settings to see app times."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -357,15 +353,17 @@ fun InsightsScreen(
                     } else {
                         val displayedApps = topApps.take(15)
                         displayedApps.forEachIndexed { index, stat ->
-                            TopAppEditorialRow(
+                            MostUsedAppRow(
                                 stat = stat,
                                 installedInfo = installedByPkg[stat.packageName],
-                                isDistracting = stat.packageName in distractingPkgs,
+                                isGuarded = stat.packageName in guardedPkgs,
                                 relativeFraction = (stat.totalTimeMillis.toFloat() / maxAppMillis.toFloat())
                                     .coerceIn(0.03f, 1f)
                             )
                             if (index < displayedApps.lastIndex) {
-                                EditorialHairline(modifier = Modifier.padding(start = 48.dp, top = 12.dp, bottom = 12.dp))
+                                EditorialHairline(
+                                    modifier = Modifier.padding(start = 48.dp, top = 12.dp, bottom = 12.dp)
+                                )
                             }
                         }
                     }
@@ -376,7 +374,7 @@ fun InsightsScreen(
 }
 
 @Composable
-private fun MetricGridCell(
+private fun StatsGridCell(
     label: String,
     value: String,
     modifier: Modifier = Modifier
@@ -389,7 +387,7 @@ private fun MetricGridCell(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 10.sp,
-                letterSpacing = 1.2.sp
+                letterSpacing = 1.15.sp
             ),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -403,16 +401,16 @@ private fun MetricGridCell(
 }
 
 @Composable
-private fun TopAppEditorialRow(
+private fun MostUsedAppRow(
     stat: AppUsageStat,
     installedInfo: InstalledAppInfo?,
-    isDistracting: Boolean,
+    isGuarded: Boolean,
     relativeFraction: Float
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val barColor = when {
-        isDistracting && isDark -> OledColors.AuraCoral
-        isDistracting -> Color(0xFFC25252)
+        isGuarded && isDark -> OledColors.AuraCoral
+        isGuarded -> Color(0xFFC25252)
         isDark -> OledColors.AuraCyan
         else -> Color(0xFF2A7A5F)
     }

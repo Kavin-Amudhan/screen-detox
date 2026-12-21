@@ -1,6 +1,5 @@
 package com.bepresent.local
 
-import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -17,14 +16,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bepresent.local.data.prefs.ThemeMode
 import com.bepresent.local.ui.navigation.AppNavigation
-import com.bepresent.local.ui.overlay.OverlayIntentContract
 import com.bepresent.local.ui.screens.OnboardingScreen
 import com.bepresent.local.ui.theme.BePresentTheme
 import com.bepresent.local.viewmodel.MainViewModel
@@ -32,7 +29,6 @@ import com.bepresent.local.viewmodel.MainViewModel
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
-    private val openFocusSheetSignal = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,7 +36,6 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
-        handleIncomingIntent(intent)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -87,19 +82,15 @@ class MainActivity : ComponentActivity() {
                     !uiState.settings.onboardingCompleted -> {
                         OnboardingScreen(
                             uiState = uiState,
-                            onRefreshPermissions = { viewModel.refreshPermissions() },
-                            onCompleteOnboarding = { goalMinutes, selectedPackages ->
-                                viewModel.completeOnboarding(goalMinutes, selectedPackages)
-                            }
+                            onRefreshPermissions = { viewModel.refreshPermissionsAndEnsureGuard() },
+                            onCompleteOnboarding = { viewModel.completeOnboarding() }
                         )
                     }
 
                     else -> {
                         AppNavigation(
                             viewModel = viewModel,
-                            uiState = uiState,
-                            openFocusSheetSignal = openFocusSheetSignal.intValue,
-                            onFocusSheetSignalConsumed = { openFocusSheetSignal.intValue = 0 }
+                            uiState = uiState
                         )
                     }
                 }
@@ -109,20 +100,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshPermissions()
+        viewModel.refreshPermissionsAndEnsureGuard()
         viewModel.refreshAll()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingIntent(intent)
-    }
-
-    private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(OverlayIntentContract.EXTRA_OPEN_FOCUS_SHEET, false) == true) {
-            intent.removeExtra(OverlayIntentContract.EXTRA_OPEN_FOCUS_SHEET)
-            openFocusSheetSignal.intValue += 1
-        }
     }
 }

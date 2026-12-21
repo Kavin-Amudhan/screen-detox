@@ -19,14 +19,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Insights
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -38,9 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,25 +67,24 @@ enum class AppDestination(
     val unselectedIcon: ImageVector
 ) {
     HOME("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    SHIELD("shield", "Shield", Icons.Rounded.Shield, Icons.Outlined.Shield),
-    INSIGHTS("insights", "Insights", Icons.Rounded.Insights, Icons.Outlined.Insights),
-    SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+    APPS("apps", "Apps", Icons.Rounded.GridView, Icons.Outlined.GridView),
+    STATS("stats", "Stats", Icons.Rounded.BarChart, Icons.Outlined.BarChart)
 }
+
+private const val ROUTE_SETTINGS = "settings"
 
 @Composable
 fun AppNavigation(
     viewModel: MainViewModel,
-    uiState: MainUiState,
-    openFocusSheetSignal: Int,
-    onFocusSheetSignalConsumed: () -> Unit
+    uiState: MainUiState
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val snackbarHostState = remember { SnackbarHostState() }
-    var pendingOpenFocusSheet by remember { mutableStateOf(false) }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val showDock = currentRoute != ROUTE_SETTINGS
 
     fun navigateToTab(destination: AppDestination) {
         navController.navigate(destination.route) {
@@ -101,13 +96,9 @@ fun AppNavigation(
         }
     }
 
-    LaunchedEffect(openFocusSheetSignal) {
-        if (openFocusSheetSignal > 0) {
-            pendingOpenFocusSheet = true
-            onFocusSheetSignalConsumed()
-            if (currentRoute != AppDestination.HOME.route) {
-                navigateToTab(AppDestination.HOME)
-            }
+    fun openSettings() {
+        navController.navigate(ROUTE_SETTINGS) {
+            launchSingleTop = true
         }
     }
 
@@ -135,84 +126,67 @@ fun AppNavigation(
             composable(AppDestination.HOME.route) {
                 HomeScreen(
                     uiState = uiState,
-                    openFocusSheetImmediately = pendingOpenFocusSheet,
-                    onOpenFocusSheetHandled = { pendingOpenFocusSheet = false },
-                    onStartFocusSession = { label, durationMinutes, strictMode, targets ->
-                        viewModel.startFocusSession(label, durationMinutes, strictMode, targets)
-                    },
-                    onCancelNormalFocus = { viewModel.cancelNormalFocusSession() },
-                    onRefreshAll = { viewModel.refreshAll() },
-                    onOpenSettings = { navigateToTab(AppDestination.SETTINGS) },
-                    onOpenShield = { navigateToTab(AppDestination.SHIELD) }
-                )
-            }
-
-            composable(AppDestination.SHIELD.route) {
-                ShieldScreen(
-                    uiState = uiState,
-                    onToggleMihonQuickBlock = { viewModel.toggleMihonQuickBlock(it) },
-                    onToggleReelsBlocker = { viewModel.toggleReelsBlocker(it) },
-                    onToggleShortsBlocker = { viewModel.toggleShortsBlocker(it) },
                     onUpsertMonitoredApp = { viewModel.upsertMonitoredApp(it) },
                     onRemoveMonitoredApp = { viewModel.removeMonitoredApp(it) },
-                    onUpsertSchedule = { viewModel.upsertSchedule(it) },
-                    onToggleSchedule = { schedule, enabled -> viewModel.toggleSchedule(schedule, enabled) },
-                    onDeleteSchedule = { viewModel.deleteSchedule(it) }
+                    onOpenApps = { navigateToTab(AppDestination.APPS) },
+                    onOpenSettings = { openSettings() }
                 )
             }
 
-            composable(AppDestination.INSIGHTS.route) {
+            composable(AppDestination.APPS.route) {
+                ShieldScreen(
+                    uiState = uiState,
+                    onUpsertMonitoredApp = { viewModel.upsertMonitoredApp(it) },
+                    onRemoveMonitoredApp = { viewModel.removeMonitoredApp(it) }
+                )
+            }
+
+            composable(AppDestination.STATS.route) {
                 InsightsScreen(
                     uiState = uiState,
-                    onOpenSettings = { navigateToTab(AppDestination.SETTINGS) }
+                    onOpenSettings = { openSettings() }
                 )
             }
 
-            composable(AppDestination.SETTINGS.route) {
+            composable(ROUTE_SETTINGS) {
                 SettingsScreen(
                     uiState = uiState,
+                    onBack = { navController.popBackStack() },
                     onUpdateDailyGoal = { viewModel.updateDailyGoal(it) },
-                    onUpdateBaselineMinutes = { viewModel.updateBaselineMinutes(it) },
                     onUpdateThemeMode = { viewModel.updateThemeMode(it) },
-                    onUpdateEveningRecap = { enabled, hour, minute ->
-                        viewModel.updateEveningRecap(enabled, hour, minute)
-                    },
-                    onUpdateNormalUnlockDelay = { viewModel.updateNormalUnlockDelay(it) },
                     onUpdatePauseBreathing = { cycles, cycleSeconds ->
                         viewModel.updatePauseBreathing(cycles, cycleSeconds)
                     },
-                    onRefreshPermissions = { viewModel.refreshPermissions() },
-                    onExportBackupJson = { viewModel.exportBackupJson() },
-                    onImportBackupJson = { viewModel.importBackupJson(it) }
+                    onRefreshPermissions = { viewModel.refreshPermissionsAndEnsureGuard() }
                 )
             }
         }
 
-        // Subtle atmospheric bottom fade so scrolling content glides gently under the floating dock
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(104.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
-                            MaterialTheme.colorScheme.background
+        if (showDock) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                                MaterialTheme.colorScheme.background
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
 
-        // Floating Snackbar positioned cleanly above the pill dock
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 86.dp)
+                .padding(bottom = if (showDock) 86.dp else 20.dp)
         ) { data ->
             Snackbar(
                 snackbarData = data,
@@ -222,16 +196,17 @@ fun AppNavigation(
             )
         }
 
-        // Floating Editorial Pill Dock
-        FloatingBottomDock(
-            currentRoute = currentRoute,
-            isDark = isDark,
-            onSelect = { navigateToTab(it) },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp)
-        )
+        if (showDock) {
+            FloatingBottomDock(
+                currentRoute = currentRoute,
+                isDark = isDark,
+                onSelect = { navigateToTab(it) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 36.dp, vertical = 12.dp)
+            )
+        }
     }
 }
 
@@ -263,7 +238,7 @@ private fun FloatingBottomDock(
                 .fillMaxSize()
                 .padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             AppDestination.entries.forEach { destination ->
                 val selected = currentRoute == destination.route
