@@ -1,40 +1,30 @@
 package com.bepresent.local.viewmodel
 
-import android.Manifest
 import android.app.Application
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
+import android.graphics.drawable.Drawable
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.TextUtils
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bepresent.local.BePresentApp
 import com.bepresent.local.data.db.DailySnapshotEntity
-import com.bepresent.local.data.db.FocusSessionEntity
 import com.bepresent.local.data.db.MonitoredAppEntity
 import com.bepresent.local.data.db.PauseEventEntity
-import com.bepresent.local.data.db.ScheduleEntity
 import com.bepresent.local.data.prefs.ThemeMode
 import com.bepresent.local.data.prefs.UserSettings
 import com.bepresent.local.data.usage.DailyUsageSummary
 import com.bepresent.local.data.usage.HistoricalDayPoint
 import com.bepresent.local.data.usage.InstalledAppInfo
-import com.bepresent.local.data.usage.UsageStatsRepository
+import com.bepresent.local.engine.BankingSafetyFilter
 import com.bepresent.local.engine.PresentScoreBreakdown
 import com.bepresent.local.engine.PresentScoreCalculator
 import com.bepresent.local.engine.RuntimeSessionState
-import com.bepresent.local.service.DetoxAccessibilityService
-import com.bepresent.local.service.StrictDeviceAdminReceiver
+import com.bepresent.local.service.AppGuardService
 import com.bepresent.local.widget.BePresentWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,33 +34,48 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+
+/**
+ * Convenience live model joining a guarded app rule with today's live usage,
+ * open count, resolved Android app icon, and active temporary-access state.
+ */
+data class GuardedAppLiveStatus(
+    val entity: MonitoredAppEntity,
+    val usedMinutes: Int,
+    val openCount: Int,
+    val icon: Drawable? = null,
+    val hasActiveTempAccess: Boolean = false,
+    val tempAccessExpiryMillis: Long? = null
+) {
+    val isTimeLimitReached: Boolean
+        get() = entity.dailyTimeLimitMinutes > 0 && usedMinutes >= entity.dailyTimeLimitMinutes
+
+    val isOpenLimitReached: Boolean
+        get() = entity.dailyOpenLimit > 0 && openCount >= entity.dailyOpenLimit
+
+    val isLimitReached: Boolean
+        get() = isTimeLimitReached || isOpenLimitReached
+}
 
 data class MainUiState(
     val isLoading: Boolean = true,
     val settings: UserSettings = UserSettings(),
     val monitoredApps: List<MonitoredAppEntity> = emptyList(),
     val installedApps: List<InstalledAppInfo> = emptyList(),
-    val schedules: List<ScheduleEntity> = emptyList(),
-    val activeFocusSession: FocusSessionEntity? = null,
     val todayUsage: DailyUsageSummary? = null,
+    val perAppLiveLimits: List<GuardedAppLiveStatus> = emptyList(),
     val scoreBreakdown: PresentScoreBreakdown = PresentScoreCalculator.calculate(0, 0, 150, 240, 0, 0),
     val currentStreak: Int = 0,
     val bestStreak: Int = 0,
     val todayPickups: Int = 0,
     val todayStayPresentCount: Int = 0,
-    val todayFocusMinutes: Int = 0,
     val history7d: List<HistoricalDayPoint> = emptyList(),
     val history30d: List<HistoricalDayPoint> = emptyList(),
-    val mihonApp: MonitoredAppEntity? = null,
-    val mihonInstalledInfo: InstalledAppInfo? = null,
     val hasUsageAccess: Boolean = false,
     val hasOverlayPermission: Boolean = false,
-    val isAccessibilityEnabled: Boolean = false,
+    val isGuardRunning: Boolean = false,
     val isBatteryOptimizationIgnored: Boolean = false,
-    val isDeviceAdminActive: Boolean = false,
-    val hasNotificationPermission: Boolean = true,
     val statusMessage: String? = null
 )
 
@@ -91,6 +96,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var cachedRawOsHistory30: List<HistoricalDayPoint> = emptyList()
 
+    @Volatile
+    private var cachedPersistedContinuesByPkg: Map<String, Int> = emptyMap()
+
     private var refreshJob: Job? = null
 
     init {
@@ -102,84 +110,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             app.prefs.settingsFlow.collectLatest { settings ->
                 _uiState.update { current ->
-                    val updated = current.copy(
-                        settings = settings,
-                        mihonApp = resolveMihonEntity(
-                            monitoredApps = current.monitoredApps,
-                            mihonInstalled = current.mihonInstalledInfo,
-                            detectedPackage = settings.mihonDetectedPackage
-                        )
-                    )
-                    recomputeDerivedMetrics(updated)
+                    recomputeDerivedMetrics(current.copy(settings = settings))
                 }
             }
         }
 
         viewModelScope.launch {
             app.database.monitoredAppDao().observeAll().collectLatest { apps ->
+                val safeApps = apps.filterNot {
+                    BankingSafetyFilter.isProtectedApp(it.packageName, it.displayName)
+                }
                 val previousDistracting = _uiState.value.monitoredApps
                     .filter { it.isDistracting }
                     .map { it.packageName }
                     .toSet()
-                val nextDistracting = apps
+                val nextDistracting = safeApps
                     .filter { it.isDistracting }
                     .map { it.packageName }
                     .toSet()
 
                 _uiState.update { current ->
-                    val updated = current.copy(
-                        monitoredApps = apps,
-                        mihonApp = resolveMihonEntity(
-                            monitoredApps = apps,
-                            mihonInstalled = current.mihonInstalledInfo,
-                            detectedPackage = current.settings.mihonDetectedPackage
-                        )
-                    )
-                    recomputeDerivedMetrics(updated)
+                    recomputeDerivedMetrics(current.copy(monitoredApps = safeApps))
                 }
 
                 if (previousDistracting != nextDistracting && !_uiState.value.isLoading) {
                     refreshUsageAndHistoryAsync(nextDistracting)
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            app.database.scheduleDao().observeAll().collectLatest { schedules ->
-                _uiState.update { it.copy(schedules = schedules) }
-            }
-        }
-
-        viewModelScope.launch {
-            app.database.focusSessionDao().observeActiveSession().collectLatest { session ->
-                if (session == null) {
-                    _uiState.update { it.copy(activeFocusSession = null) }
-                    refreshFocusMinutesToday()
-                    return@collectLatest
-                }
-
-                val now = System.currentTimeMillis()
-                if (session.status == FocusSessionEntity.STATUS_ACTIVE &&
-                    now >= session.plannedEndTimeMillis
-                ) {
-                    completeFocusSession(session)
-                } else {
-                    _uiState.update { it.copy(activeFocusSession = session) }
-                    refreshFocusMinutesToday()
-                    if (session.status == FocusSessionEntity.STATUS_ACTIVE) {
-                        val remainingMs = (session.plannedEndTimeMillis - now).coerceAtLeast(0L)
-                        delay(remainingMs + 250L)
-                        val latest = withContext(Dispatchers.IO) {
-                            app.database.focusSessionDao().getActiveSession()
-                        }
-                        if (latest != null &&
-                            latest.id == session.id &&
-                            latest.status == FocusSessionEntity.STATUS_ACTIVE &&
-                            System.currentTimeMillis() >= latest.plannedEndTimeMillis
-                        ) {
-                            completeFocusSession(latest)
-                        }
-                    }
                 }
             }
         }
@@ -213,66 +168,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            RuntimeSessionState.isAccessibilityRunning.collectLatest { running ->
-                val enabled = running || isAccessibilityServiceEnabledInSettings()
-                _uiState.update { it.copy(isAccessibilityEnabled = enabled) }
+            RuntimeSessionState.isGuardRunning.collectLatest { running ->
+                _uiState.update { it.copy(isGuardRunning = running) }
             }
         }
     }
 
-    fun refreshPermissions() {
+    fun refreshPermissionsAndEnsureGuard() {
         val hasUsage = app.usageStatsRepository.hasUsageStatsPermission()
         val hasOverlay = Settings.canDrawOverlays(app)
-        val isAccessibility = RuntimeSessionState.isAccessibilityRunning.value ||
-            isAccessibilityServiceEnabledInSettings()
-
         val powerManager = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(app.packageName) ?: false
 
-        val dpm = app.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-        val adminActive = dpm?.isAdminActive(StrictDeviceAdminReceiver.componentName(app)) ?: false
-
-        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                app,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
+        if (hasUsage && hasOverlay && !RuntimeSessionState.isGuardRunning.value) {
+            AppGuardService.start(app)
         }
 
         _uiState.update {
             it.copy(
                 hasUsageAccess = hasUsage,
                 hasOverlayPermission = hasOverlay,
-                isAccessibilityEnabled = isAccessibility,
-                isBatteryOptimizationIgnored = batteryIgnored,
-                isDeviceAdminActive = adminActive,
-                hasNotificationPermission = notifGranted
+                isGuardRunning = RuntimeSessionState.isGuardRunning.value,
+                isBatteryOptimizationIgnored = batteryIgnored
             )
         }
     }
 
     fun refreshAll() {
         todayDateKeyFlow.value = app.usageStatsRepository.todayDateKey()
-        refreshPermissions()
+        refreshPermissionsAndEnsureGuard()
 
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                app.ensureDefaultGuardedAppsSeeded()
+            }
+
             val installed = withContext(Dispatchers.IO) {
                 app.usageStatsRepository.getInstalledLaunchableApps()
             }
-            val detectedMihon = installed.firstOrNull {
-                it.isMihon || UsageStatsRepository.isMihonPackage(it.packageName, it.displayName)
-            }
-            if (detectedMihon != null && _uiState.value.settings.mihonDetectedPackage != detectedMihon.packageName) {
-                withContext(Dispatchers.IO) {
-                    app.prefs.update { it.copy(mihonDetectedPackage = detectedMihon.packageName) }
-                }
-            }
-
             val monitored = withContext(Dispatchers.IO) {
-                app.database.monitoredAppDao().getAll()
+                val launchers = app.usageStatsRepository.getLauncherPackages()
+                app.database.monitoredAppDao().getAll().filterNot {
+                    BankingSafetyFilter.isProtectedApp(it.packageName, it.displayName, launchers)
+                }
             }
             val distractingPkgs = monitored
                 .filter { it.isDistracting }
@@ -285,32 +224,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val osHistory30 = withContext(Dispatchers.IO) {
                 app.usageStatsRepository.getMultiDayHistory(30, distractingPkgs)
             }
-            val focusMins = loadTodayCompletedFocusMinutes()
             val snapshots = withContext(Dispatchers.IO) {
                 app.database.dailySnapshotDao().getAllDesc()
+            }
+            val todayKey = app.usageStatsRepository.todayDateKey()
+            val continuesMap = withContext(Dispatchers.IO) {
+                monitored.associate { entity ->
+                    entity.packageName to app.database.pauseEventDao().getCountForPackageAndOutcome(
+                        dateKey = todayKey,
+                        packageName = entity.packageName,
+                        outcome = PauseEventEntity.OUTCOME_CONTINUE
+                    )
+                }
             }
 
             cachedRawOsHistory30 = osHistory30
             cachedSnapshots = snapshots
+            cachedPersistedContinuesByPkg = continuesMap
 
             _uiState.update { current ->
                 val next = current.copy(
                     isLoading = false,
                     installedApps = installed,
                     monitoredApps = monitored,
-                    todayUsage = todayUsage,
-                    todayFocusMinutes = focusMins,
-                    mihonInstalledInfo = detectedMihon,
-                    mihonApp = resolveMihonEntity(
-                        monitoredApps = monitored,
-                        mihonInstalled = detectedMihon,
-                        detectedPackage = detectedMihon?.packageName ?: current.settings.mihonDetectedPackage
-                    )
+                    todayUsage = todayUsage
                 )
                 recomputeDerivedMetrics(next)
             }
 
-            // Persist a live snapshot for today once usage access is granted
             if (_uiState.value.hasUsageAccess) {
                 persistTodaySnapshot(_uiState.value)
             }
@@ -318,229 +259,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun completeOnboarding(dailyGoalMinutes: Int, selectedStarterPackages: Set<String>) {
+    fun completeOnboarding() {
         viewModelScope.launch {
-            val safeGoal = dailyGoalMinutes.coerceIn(30, 600)
             withContext(Dispatchers.IO) {
-                app.prefs.update {
-                    it.copy(
-                        onboardingCompleted = true,
-                        dailyGoalMinutes = safeGoal
-                    )
-                }
-
-                val installedByPkg = _uiState.value.installedApps.associateBy { it.packageName }
-                for (pkg in selectedStarterPackages) {
-                    if (pkg.isBlank()) continue
-                    val existing = app.database.monitoredAppDao().getByPackage(pkg)
-                    if (existing == null) {
-                        val displayName = installedByPkg[pkg]?.displayName
-                            ?: app.usageStatsRepository.getAppLabel(pkg)
-                        app.database.monitoredAppDao().upsert(
-                            MonitoredAppEntity(
-                                packageName = pkg,
-                                displayName = displayName,
-                                quickBlocked = false,
-                                isDistracting = true,
-                                mindfulPauseEnabled = true,
-                                dailyTimeLimitMinutes = 0,
-                                dailyOpenLimit = 0,
-                                doomscrollNudgeMinutes = 15,
-                                alwaysExempt = false
-                            )
-                        )
-                    }
-                }
+                app.ensureDefaultGuardedAppsSeeded()
+                app.prefs.update { it.copy(onboardingCompleted = true) }
             }
             refreshAll()
         }
     }
 
-    fun startFocusSession(
-        label: String,
-        durationMinutes: Int,
-        strictMode: Boolean,
-        targetPackages: Set<String> = emptySet()
-    ) {
-        viewModelScope.launch {
-            val safeDuration = durationMinutes.coerceIn(1, 720)
-            val now = System.currentTimeMillis()
-            val blockedByStrict = withContext(Dispatchers.IO) {
-                val existing = app.database.focusSessionDao().getActiveSession()
-                if (existing != null && existing.status == FocusSessionEntity.STATUS_ACTIVE) {
-                    if (existing.strictMode && now < existing.plannedEndTimeMillis) {
-                        return@withContext true
-                    }
-                    val endStatus = if (now >= existing.plannedEndTimeMillis) {
-                        FocusSessionEntity.STATUS_COMPLETED
-                    } else {
-                        FocusSessionEntity.STATUS_CANCELLED_NORMAL
-                    }
-                    app.database.focusSessionDao().update(
-                        existing.copy(
-                            status = endStatus,
-                            actualEndTimeMillis = now
-                        )
-                    )
-                }
-
-                RuntimeSessionState.clearAllUnlocks()
-
-                val cleanLabel = label.trim().ifBlank {
-                    if (strictMode) "Strict Focus" else "Focus Session"
-                }
-                val newSession = FocusSessionEntity(
-                    label = cleanLabel,
-                    startTimeMillis = now,
-                    plannedEndTimeMillis = now + safeDuration * 60_000L,
-                    strictMode = strictMode,
-                    status = FocusSessionEntity.STATUS_ACTIVE,
-                    targetPackagesCsv = targetPackages
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .joinToString(",")
-                )
-                app.database.focusSessionDao().insert(newSession)
-                false
-            }
-
-            if (blockedByStrict) {
-                _uiState.update {
-                    it.copy(statusMessage = "A Strict Focus session is already locked until it ends.")
-                }
-            } else {
-                val msg = if (strictMode) {
-                    "Strict Focus locked for ${formatDurationBrief(safeDuration)}"
-                } else {
-                    "Focus Session started for ${formatDurationBrief(safeDuration)}"
-                }
-                _uiState.update { it.copy(statusMessage = msg) }
-                refreshWidgetAsync()
-            }
-        }
-    }
-
-    fun cancelNormalFocusSession() {
-        viewModelScope.launch {
-            val resultMsg = withContext(Dispatchers.IO) {
-                val active = app.database.focusSessionDao().getActiveSession() ?: return@withContext null
-                val now = System.currentTimeMillis()
-                if (active.strictMode && now < active.plannedEndTimeMillis) {
-                    return@withContext "Strict Focus cannot be cancelled early."
-                }
-                app.database.focusSessionDao().update(
-                    active.copy(
-                        status = FocusSessionEntity.STATUS_CANCELLED_NORMAL,
-                        actualEndTimeMillis = now
-                    )
-                )
-                "Focus session ended."
-            }
-            if (resultMsg != null) {
-                _uiState.update { it.copy(statusMessage = resultMsg) }
-                refreshWidgetAsync()
-            }
-        }
-    }
-
-    fun toggleMihonQuickBlock(enabled: Boolean) {
-        viewModelScope.launch {
-            val message = withContext(Dispatchers.IO) {
-                val state = _uiState.value
-                val existing = state.mihonApp
-                val installedInfo = state.mihonInstalledInfo ?: app.usageStatsRepository.detectMihonApp()
-
-                when {
-                    existing != null -> {
-                        app.database.monitoredAppDao().upsert(
-                            existing.copy(quickBlocked = enabled, isDistracting = true)
-                        )
-                        if (enabled) {
-                            "${existing.displayName} Quick Block enabled"
-                        } else {
-                            "${existing.displayName} Quick Block turned off"
-                        }
-                    }
-
-                    installedInfo != null -> {
-                        app.prefs.update { it.copy(mihonDetectedPackage = installedInfo.packageName) }
-                        app.database.monitoredAppDao().upsert(
-                            MonitoredAppEntity(
-                                packageName = installedInfo.packageName,
-                                displayName = installedInfo.displayName,
-                                quickBlocked = enabled,
-                                isDistracting = true,
-                                mindfulPauseEnabled = true,
-                                doomscrollNudgeMinutes = 15
-                            )
-                        )
-                        _uiState.update { it.copy(mihonInstalledInfo = installedInfo) }
-                        if (enabled) {
-                            "${installedInfo.displayName} Quick Block enabled"
-                        } else {
-                            "${installedInfo.displayName} Quick Block turned off"
-                        }
-                    }
-
-                    state.settings.mihonDetectedPackage.isNotBlank() -> {
-                        val pkg = state.settings.mihonDetectedPackage
-                        app.database.monitoredAppDao().upsert(
-                            MonitoredAppEntity(
-                                packageName = pkg,
-                                displayName = app.usageStatsRepository.getAppLabel(pkg),
-                                quickBlocked = enabled,
-                                isDistracting = true,
-                                mindfulPauseEnabled = true,
-                                doomscrollNudgeMinutes = 15
-                            )
-                        )
-                        if (enabled) "Mihon Quick Block enabled" else "Mihon Quick Block turned off"
-                    }
-
-                    else -> "Mihon not detected yet — use + Add App to pick your reader app."
-                }
-            }
-            _uiState.update { it.copy(statusMessage = message) }
-            refreshWidgetAsync()
-        }
-    }
-
-    fun toggleReelsBlocker(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            app.prefs.update { it.copy(reelsBlockerEnabled = enabled) }
-            _uiState.update {
-                it.copy(
-                    statusMessage = if (enabled) {
-                        "Instagram Reels blocker active"
-                    } else {
-                        "Instagram Reels blocker paused"
-                    }
-                )
-            }
-        }
-    }
-
-    fun toggleShortsBlocker(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            app.prefs.update { it.copy(shortsBlockerEnabled = enabled) }
-            _uiState.update {
-                it.copy(
-                    statusMessage = if (enabled) {
-                        "YouTube Shorts blocker active"
-                    } else {
-                        "YouTube Shorts blocker paused"
-                    }
-                )
-            }
-        }
-    }
-
     fun upsertMonitoredApp(app: MonitoredAppEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            this@MainViewModel.app.database.monitoredAppDao().upsert(app)
-            if (UsageStatsRepository.isMihonPackage(app.packageName, app.displayName)) {
-                this@MainViewModel.app.prefs.update { it.copy(mihonDetectedPackage = app.packageName) }
+        viewModelScope.launch {
+            val launchers = withContext(Dispatchers.IO) {
+                this@MainViewModel.app.usageStatsRepository.getLauncherPackages()
             }
+            if (BankingSafetyFilter.isProtectedApp(app.packageName, app.displayName, launchers)) {
+                _uiState.update {
+                    it.copy(statusMessage = "Banking, payment, and essential apps are always protected.")
+                }
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                this@MainViewModel.app.database.monitoredAppDao().upsert(app)
+            }
+            RuntimeSessionState.clearApprovedSession(app.packageName)
             refreshWidgetAsync()
         }
     }
@@ -548,27 +291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeMonitoredApp(packageName: String) {
         viewModelScope.launch(Dispatchers.IO) {
             app.database.monitoredAppDao().deleteByPackage(packageName)
-            refreshWidgetAsync()
-        }
-    }
-
-    fun upsertSchedule(schedule: ScheduleEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            app.database.scheduleDao().upsert(schedule)
-            refreshWidgetAsync()
-        }
-    }
-
-    fun toggleSchedule(schedule: ScheduleEntity, enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            app.database.scheduleDao().update(schedule.copy(enabled = enabled))
-            refreshWidgetAsync()
-        }
-    }
-
-    fun deleteSchedule(schedule: ScheduleEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            app.database.scheduleDao().delete(schedule)
+            RuntimeSessionState.clearApprovedSession(packageName)
             refreshWidgetAsync()
         }
     }
@@ -581,50 +304,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateBaselineMinutes(minutes: Int) {
-        val safe = minutes.coerceIn(60, 960)
-        viewModelScope.launch(Dispatchers.IO) {
-            app.prefs.update { it.copy(baselineDailyMinutes = safe) }
-            refreshWidgetAsync()
-        }
-    }
-
     fun updateThemeMode(mode: ThemeMode) {
         viewModelScope.launch(Dispatchers.IO) {
             app.prefs.update { it.copy(themeMode = mode.name) }
-        }
-    }
-
-    fun updateEveningRecap(enabled: Boolean, hour: Int, minute: Int) {
-        val safeHour = hour.coerceIn(0, 23)
-        val safeMinute = minute.coerceIn(0, 59)
-        viewModelScope.launch(Dispatchers.IO) {
-            app.prefs.update {
-                it.copy(
-                    eveningRecapEnabled = enabled,
-                    eveningRecapHour = safeHour,
-                    eveningRecapMinute = safeMinute
-                )
-            }
-            if (enabled) {
-                app.scheduleEveningRecap(safeHour, safeMinute)
-            } else {
-                app.cancelEveningRecap()
-            }
-        }
-    }
-
-    fun updateNormalUnlockDelay(seconds: Int) {
-        val safe = seconds.coerceIn(5, 120)
-        viewModelScope.launch(Dispatchers.IO) {
-            app.prefs.update { it.copy(normalUnlockDelaySeconds = safe) }
-        }
-    }
-
-    fun updatePauseDuration(seconds: Int) {
-        val safe = seconds.coerceIn(3, 300)
-        viewModelScope.launch(Dispatchers.IO) {
-            app.prefs.update { it.copy(pauseDurationSeconds = safe) }
         }
     }
 
@@ -639,6 +321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     pauseDurationSeconds = safeCycles * safeCycleSeconds
                 )
             }
+            RuntimeSessionState.clearAllApprovedSessions()
         }
     }
 
@@ -649,7 +332,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun importBackupJson(rawJson: String) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                app.backupManager.importFromJson(rawJson)
+                app.backupManager.importFromJson(rawJson).also {
+                    if (it.isSuccess) {
+                        app.ensureDefaultGuardedAppsSeeded()
+                    }
+                }
             }
             result.onSuccess { restoredCount ->
                 _uiState.update {
@@ -688,42 +375,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun completeFocusSession(session: FocusSessionEntity) {
-        withContext(Dispatchers.IO) {
-            app.database.focusSessionDao().update(
-                session.copy(
-                    status = FocusSessionEntity.STATUS_COMPLETED,
-                    actualEndTimeMillis = session.plannedEndTimeMillis
-                )
-            )
-        }
-        refreshFocusMinutesToday()
-        refreshWidgetAsync()
-    }
-
-    private fun refreshFocusMinutesToday() {
-        viewModelScope.launch {
-            val focusMins = loadTodayCompletedFocusMinutes()
-            _uiState.update { current ->
-                recomputeDerivedMetrics(current.copy(todayFocusMinutes = focusMins))
-            }
-        }
-    }
-
-    private suspend fun loadTodayCompletedFocusMinutes(): Int = withContext(Dispatchers.IO) {
-        val startOfDay = LocalDate.now()
-            .atStartOfDay(ZoneId.systemDefault())
-            .toInstant()
-            .toEpochMilli()
-        app.database.focusSessionDao()
-            .getSessionsSince(startOfDay)
-            .filter { it.status == FocusSessionEntity.STATUS_COMPLETED }
-            .sumOf {
-                val end = it.actualEndTimeMillis ?: it.plannedEndTimeMillis
-                ((end - it.startTimeMillis).coerceAtLeast(0L) / 60_000L).toInt()
-            }
-    }
-
     private fun recomputeDerivedMetrics(state: MainUiState): MainUiState {
         val totalMinutes = state.todayUsage?.totalMinutes ?: 0
         val distractingMinutes = state.todayUsage?.distractingMinutes ?: 0
@@ -736,7 +387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dailyGoalMinutes = goalMinutes,
             baselineDailyMinutes = baselineMinutes,
             stayPresentCount = state.todayStayPresentCount,
-            focusMinutesCompleted = state.todayFocusMinutes
+            focusMinutesCompleted = 0
         )
 
         val today = LocalDate.now()
@@ -763,13 +414,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             goalMinutes = goalMinutes
         )
         val merged7 = build7DayHistoryFrom30(merged30, today)
+        val liveLimits = buildGuardedAppLiveStatuses(
+            monitored = state.monitoredApps,
+            installed = state.installedApps,
+            todayUsage = state.todayUsage
+        )
 
         return state.copy(
+            perAppLiveLimits = liveLimits,
             scoreBreakdown = breakdown,
             currentStreak = currentStreak,
             bestStreak = bestStreak,
             history7d = merged7,
             history30d = merged30
+        )
+    }
+
+    private fun buildGuardedAppLiveStatuses(
+        monitored: List<MonitoredAppEntity>,
+        installed: List<InstalledAppInfo>,
+        todayUsage: DailyUsageSummary?
+    ): List<GuardedAppLiveStatus> {
+        val iconsByPkg = installed.associate { it.packageName to it.icon }
+        val todayKey = app.usageStatsRepository.todayDateKey()
+        val now = System.currentTimeMillis()
+
+        return monitored.map { entity ->
+            val stat = todayUsage?.usageFor(entity.packageName)
+            val usedMinutes = stat?.totalMinutes ?: 0
+            val osOpens = stat?.openCount ?: 0
+            val localOpens = RuntimeSessionState.getLocalOpenCount(entity.packageName, todayKey)
+            val persistedContinues = cachedPersistedContinuesByPkg[entity.packageName] ?: 0
+            val effectiveOpens = maxOf(osOpens, localOpens, persistedContinues)
+            val tempExpiry = RuntimeSessionState.tempAccessExpiryMillis(entity.packageName)
+
+            GuardedAppLiveStatus(
+                entity = entity,
+                usedMinutes = usedMinutes,
+                openCount = effectiveOpens,
+                icon = iconsByPkg[entity.packageName],
+                hasActiveTempAccess = tempExpiry != null && now < tempExpiry,
+                tempAccessExpiryMillis = tempExpiry
+            )
+        }.sortedWith(
+            compareByDescending<GuardedAppLiveStatus> { it.isLimitReached }
+                .thenByDescending { it.usedMinutes }
+                .thenBy { it.entity.displayName.lowercase() }
         )
     }
 
@@ -882,65 +572,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             goalMet = usage.totalMinutes <= state.settings.dailyGoalMinutes,
             pickupCount = state.todayPickups,
             stayPresentCount = state.todayStayPresentCount,
-            focusMinutesCompleted = state.todayFocusMinutes,
+            focusMinutesCompleted = 0,
             estimatedMinutesSaved = state.scoreBreakdown.estimatedMinutesSaved
         )
         runCatching { app.database.dailySnapshotDao().upsert(snap) }
     }
 
-    private fun resolveMihonEntity(
-        monitoredApps: List<MonitoredAppEntity>,
-        mihonInstalled: InstalledAppInfo?,
-        detectedPackage: String
-    ): MonitoredAppEntity? {
-        if (mihonInstalled != null) {
-            monitoredApps.firstOrNull { it.packageName == mihonInstalled.packageName }?.let { return it }
-        }
-        if (detectedPackage.isNotBlank()) {
-            monitoredApps.firstOrNull { it.packageName == detectedPackage }?.let { return it }
-        }
-        return monitoredApps.firstOrNull {
-            UsageStatsRepository.isMihonPackage(it.packageName, it.displayName)
-        }
-    }
-
-    private fun isAccessibilityServiceEnabledInSettings(): Boolean {
-        val expected = ComponentName(app, DetoxAccessibilityService::class.java)
-        val enabledServices = runCatching {
-            Settings.Secure.getString(
-                app.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            )
-        }.getOrNull() ?: return false
-
-        val splitter = TextUtils.SimpleStringSplitter(':')
-        splitter.setString(enabledServices)
-        while (splitter.hasNext()) {
-            val raw = splitter.next()
-            val parsed = ComponentName.unflattenFromString(raw)
-            if (parsed != null && parsed == expected) return true
-            if (raw.equals(expected.flattenToString(), ignoreCase = true) ||
-                raw.equals(expected.flattenToShortString(), ignoreCase = true)
-            ) {
-                return true
-            }
-        }
-        return false
-    }
-
     private fun refreshWidgetAsync() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { BePresentWidget.refreshAll(app) }
-        }
-    }
-
-    private fun formatDurationBrief(minutes: Int): String {
-        val h = minutes / 60
-        val m = minutes % 60
-        return when {
-            h <= 0 -> "${m}m"
-            m == 0 -> "${h}h"
-            else -> "${h}h ${m}m"
         }
     }
 }

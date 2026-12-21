@@ -2,6 +2,7 @@ package com.bepresent.local.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -51,17 +52,17 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Precision Presence Halo inspired by Apple Mindfulness and Oura:
- * soft breathing atmospheric luminance, fine horological inner ticks,
- * ultra-clean 5dp sweeping progress arc, and dramatic tabular typography.
+ * Refined ambient obsidian Presence Halo inspired by Apple Mindfulness and Oura:
+ * soft breathing atmospheric glow, subtle shimmering orbital sheen, fine horological
+ * inner ticks, crisp sweeping gradient arc, and calm tabular typography.
  */
 @Composable
 fun ProgressOrb(
     score: Int,
-    isFocusActive: Boolean,
-    isStrictFocus: Boolean,
     statusLabel: String,
     modifier: Modifier = Modifier,
+    isFocusActive: Boolean = false,
+    isStrictFocus: Boolean = false,
     onClick: () -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -95,13 +96,19 @@ fun ProgressOrb(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (isFocusActive) 4400 else 6200,
-                easing = FastOutSlowInEasing
-            ),
+            animation = tween(durationMillis = 6000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "presenceBreath"
+    )
+    val shimmerRotation by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 24000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "presenceShimmer"
     )
 
     val eyebrowText = when {
@@ -111,7 +118,7 @@ fun ProgressOrb(
     }
 
     val trackColor = if (isDark) Color(0x14FFFFFF) else Color(0x14000000)
-    val subtleTickColor = if (isDark) Color(0x1AFFFFFF) else Color(0x18000000)
+    val subtleTickColor = if (isDark) Color(0x18FFFFFF) else Color(0x16000000)
     val innerHairlineColor = if (isDark) Color(0x10FFFFFF) else Color(0x0E000000)
     val primaryInk = MaterialTheme.colorScheme.onBackground
     val secondaryInk = MaterialTheme.colorScheme.onSurfaceVariant
@@ -148,17 +155,17 @@ fun ProgressOrb(
                 val ringSize = Size(ringRadius * 2f, ringRadius * 2f)
                 val strokePx = 5.dp.toPx()
 
-                // 1. Soft slow-breathing ambient atmospheric radial glow
+                // 1. Soft breathing atmospheric obsidian halo
                 val glowAlpha = if (isDark) {
-                    0.07f + 0.06f * breathProgress
+                    0.075f + 0.065f * breathProgress
                 } else {
-                    0.05f + 0.04f * breathProgress
+                    0.045f + 0.035f * breathProgress
                 }
                 val glowRadius = (maxRadius * (0.90f + 0.09f * breathProgress)).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         0.0f to arcTailColor.copy(alpha = glowAlpha),
-                        0.55f to arcTailColor.copy(alpha = glowAlpha * 0.45f),
+                        0.56f to arcTailColor.copy(alpha = glowAlpha * 0.42f),
                         1.0f to Color.Transparent,
                         center = center,
                         radius = glowRadius
@@ -167,7 +174,27 @@ fun ProgressOrb(
                     center = center
                 )
 
-                // 2. Delicate inner hairline ring for quiet architectural structure
+                // 2. Whisper-subtle slowly rotating breathing shimmer outside the precision ring
+                if (isDark) {
+                    rotate(degrees = shimmerRotation, pivot = center) {
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                0.0f to Color.Transparent,
+                                0.18f to arcTailColor.copy(alpha = 0.14f + 0.08f * breathProgress),
+                                0.36f to Color.Transparent,
+                                0.68f to OledColors.IvoryButton.copy(alpha = 0.08f + 0.04f * breathProgress),
+                                0.84f to Color.Transparent,
+                                1.0f to Color.Transparent,
+                                center = center
+                            ),
+                            radius = (ringRadius + 7.dp.toPx()).coerceAtLeast(1f),
+                            center = center,
+                            style = Stroke(width = 1.dp.toPx())
+                        )
+                    }
+                }
+
+                // 3. Delicate inner architectural hairline
                 val innerCircleRadius = (ringRadius - 14.dp.toPx()).coerceAtLeast(1f)
                 drawCircle(
                     color = innerHairlineColor,
@@ -176,7 +203,7 @@ fun ProgressOrb(
                     style = Stroke(width = 0.75.dp.toPx())
                 )
 
-                // 3. Precision 60-step horological tick dial between main ring and inner hairline
+                // 4. Precision 60-step horological tick dial
                 val tickCount = 60
                 val tickOuter = (ringRadius - 8.dp.toPx()).coerceAtLeast(1f)
                 val tickInnerMinor = (ringRadius - 11.dp.toPx()).coerceAtLeast(1f)
@@ -195,7 +222,7 @@ fun ProgressOrb(
 
                     drawLine(
                         color = when {
-                            isActive && isMajor -> arcTailColor.copy(alpha = 0.48f)
+                            isActive && isMajor -> arcTailColor.copy(alpha = 0.50f)
                             isActive -> arcTailColor.copy(alpha = 0.26f)
                             isMajor -> subtleTickColor.copy(alpha = subtleTickColor.alpha * 1.4f)
                             else -> subtleTickColor
@@ -207,7 +234,7 @@ fun ProgressOrb(
                     )
                 }
 
-                // 4. Clean matte background track
+                // 5. Matte background track
                 drawArc(
                     color = trackColor,
                     startAngle = -90f,
@@ -218,7 +245,7 @@ fun ProgressOrb(
                     style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
 
-                // 5. Ultra-clean sweeping presence arc
+                // 6. Crisp sweeping presence gradient arc
                 val sweepDegrees = (animatedProgress * 360f).coerceAtLeast(
                     if (clampedScore > 0) 3f else 0f
                 )
@@ -243,7 +270,6 @@ fun ProgressOrb(
                     }
 
                     rotate(degrees = -90f, pivot = center) {
-                        // Subtle restrained atmospheric bloom under arc
                         if (isDark) {
                             drawArc(
                                 brush = arcBrush,
@@ -256,7 +282,6 @@ fun ProgressOrb(
                                 style = Stroke(width = strokePx * 2.2f, cap = StrokeCap.Round)
                             )
                         }
-                        // Precision foreground stroke
                         drawArc(
                             brush = arcBrush,
                             startAngle = 0f,

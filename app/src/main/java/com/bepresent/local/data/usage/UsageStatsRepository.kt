@@ -9,6 +9,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
+import com.bepresent.local.engine.BankingSafetyFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -48,9 +49,11 @@ class UsageStatsRepository(private val context: Context) {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    private fun getLauncherPackages(): Set<String> {
+    fun getLauncherPackages(): Set<String> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val activities = packageManager.queryIntentActivities(intent, 0)
+        val activities = runCatching {
+            packageManager.queryIntentActivities(intent, 0)
+        }.getOrDefault(emptyList())
         return activities.mapNotNull { it.activityInfo?.packageName }.toSet()
     }
 
@@ -71,9 +74,11 @@ class UsageStatsRepository(private val context: Context) {
     }
 
     /**
-     * Loads all launchable user apps, highlighting suggested distracting apps & auto-detecting Mihon.
+     * Loads all launchable non-protected apps, hard-filtering out ALL banking, UPI,
+     * payment, wallet, finance, and essential system apps via [BankingSafetyFilter].
      */
     suspend fun getInstalledLaunchableApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
+        val launchers = getLauncherPackages()
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolved = packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
         val seen = HashSet<String>()
@@ -83,10 +88,15 @@ class UsageStatsRepository(private val context: Context) {
             val pkg = info.activityInfo?.packageName ?: continue
             if (pkg == context.packageName || !seen.add(pkg)) continue
             val label = info.loadLabel(packageManager)?.toString()?.ifBlank { pkg } ?: pkg
+
+            // Never expose banking, UPI, payment, wallet, or essential apps in any picker
+            if (BankingSafetyFilter.isProtectedApp(pkg, label, launchers)) continue
+
             val appInfo = info.activityInfo?.applicationInfo
             val isSystem = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             val isMihon = isMihonPackage(pkg, label)
-            val isSuggested = isMihon || pkg in DEFAULT_DISTRACTING_PACKAGES
+            val isReddit = isRedditPackage(pkg, label)
+            val isSuggested = isMihon || isReddit || pkg in DEFAULT_DISTRACTING_PACKAGES
             val icon = runCatching { info.loadIcon(packageManager) }.getOrNull()
             result.add(
                 InstalledAppInfo(
@@ -108,6 +118,10 @@ class UsageStatsRepository(private val context: Context) {
 
     suspend fun detectMihonApp(): InstalledAppInfo? = withContext(Dispatchers.IO) {
         getInstalledLaunchableApps().firstOrNull { it.isMihon }
+    }
+
+    suspend fun detectRedditApp(): InstalledAppInfo? = withContext(Dispatchers.IO) {
+        getInstalledLaunchableApps().firstOrNull { isRedditPackage(it.packageName, it.displayName) }
     }
 
     /**
@@ -150,6 +164,7 @@ class UsageStatsRepository(private val context: Context) {
 
         var currentForegroundPkg: String? = null
         var currentForegroundStart = 0L
+        var lastNonSelfPkg: String? = null
 
         fun creditInterval(pkg: String, rawStart: Long, rawEnd: Long) {
             val s = maxOf(rawStart, startMillis)
@@ -157,12 +172,10 @@ class UsageStatsRepository(private val context: Context) {
             if (e <= s) return
             if (isExcludedFromScreenTime(pkg, launchers)) return
             val delta = e - s
-            // Sanity cap single continuous foreground session to 6h in case an event was dropped
             val clampedDelta = delta.coerceAtMost(6 * 60 * 60 * 1000L)
             val clampedEnd = s + clampedDelta
             totalByApp[pkg] = (totalByApp[pkg] ?: 0L) + clampedDelta
 
-            // Attribute into exact hourly buckets
             var cursor = s
             while (cursor < clampedEnd) {
                 val zdt = Instant.ofEpochMilli(cursor).atZone(zone)
@@ -186,18 +199,23 @@ class UsageStatsRepository(private val context: Context) {
 
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    // Close previous foreground app if different
                     if (currentForegroundPkg != null && currentForegroundPkg != pkg && currentForegroundStart > 0L) {
                         creditInterval(currentForegroundPkg!!, currentForegroundStart, ts)
                     }
-                    // Count as a fresh app open if inside today's window and >3s since last resume of same pkg
-                    if (ts >= startMillis && !isExcludedFromScreenTime(pkg, launchers)) {
+                    // Do not double-count an open when returning directly from BePresent's pause overlay
+                    val returningFromBePresentOverlay =
+                        currentForegroundPkg == context.packageName && lastNonSelfPkg == pkg
+
+                    if (ts >= startMillis && !isExcludedFromScreenTime(pkg, launchers) && !returningFromBePresentOverlay) {
                         val lastOpen = lastOpenEventByApp[pkg] ?: 0L
                         val switchedFromOther = currentForegroundPkg != pkg
                         if (switchedFromOther && (ts - lastOpen) > 3_000L) {
                             opensByApp[pkg] = (opensByApp[pkg] ?: 0) + 1
                             lastOpenEventByApp[pkg] = ts
                         }
+                    }
+                    if (pkg != context.packageName && !isExcludedFromScreenTime(pkg, launchers)) {
+                        lastNonSelfPkg = pkg
                     }
                     currentForegroundPkg = pkg
                     currentForegroundStart = ts
@@ -226,11 +244,11 @@ class UsageStatsRepository(private val context: Context) {
                         currentForegroundStart = 0L
                     }
                     activeStarts.clear()
+                    lastNonSelfPkg = null
                 }
             }
         }
 
-        // If an app is still in foreground right now (for today)
         if (currentForegroundPkg != null && currentForegroundStart > 0L && date == LocalDate.now()) {
             creditInterval(currentForegroundPkg!!, currentForegroundStart, endMillis)
         }
@@ -262,7 +280,7 @@ class UsageStatsRepository(private val context: Context) {
     }
 
     /**
-     * Quick single-app stats for today (used by FastAwarenessPauseActivity & PolicyEvaluator).
+     * Quick single-app stats for today (used by AppGuardService & overlays).
      */
     suspend fun getTodayUsageForPackage(packageName: String): AppUsageStat {
         val summary = getDailyUsageSummary(LocalDate.now(), setOf(packageName))
@@ -275,7 +293,7 @@ class UsageStatsRepository(private val context: Context) {
     }
 
     /**
-     * Loads N-day history (combining OS usage stats for recent days with persisted Room snapshots).
+     * Loads N-day history from OS usage stats (older days filled from Room snapshots in ViewModel).
      */
     suspend fun getMultiDayHistory(
         days: Int,
@@ -288,7 +306,6 @@ class UsageStatsRepository(private val context: Context) {
             DateTimeFormatter.ofPattern("d/M")
         }
         val list = mutableListOf<HistoricalDayPoint>()
-        // UsageEvents reliably retains ~7-10 days on Android; older days come from Room snapshots
         val osQueryDays = minOf(days, 10)
         for (i in (days - 1) downTo 0) {
             val date = today.minusDays(i.toLong())
@@ -322,14 +339,15 @@ class UsageStatsRepository(private val context: Context) {
         const val PKG_INSTAGRAM = "com.instagram.android"
         const val PKG_YOUTUBE = "com.google.android.youtube"
         const val PKG_MIHON = "app.mihon"
+        const val PKG_REDDIT = "com.reddit.frontpage"
 
         val DEFAULT_DISTRACTING_PACKAGES = setOf(
             PKG_INSTAGRAM,
             PKG_YOUTUBE,
             PKG_MIHON,
+            PKG_REDDIT,
             "com.zhiliaoapp.musically",
             "com.ss.android.ugc.trill",
-            "com.reddit.frontpage",
             "com.twitter.android",
             "com.snapchat.android",
             "com.facebook.katana",
@@ -344,6 +362,16 @@ class UsageStatsRepository(private val context: Context) {
                 p.startsWith("eu.kanade.tachiyomi") ||
                 p.contains("mihon") ||
                 n.contains("mihon")
+        }
+
+        fun isRedditPackage(packageName: String, displayName: String = ""): Boolean {
+            val p = packageName.lowercase(Locale.US)
+            val n = displayName.lowercase(Locale.US)
+            return p == PKG_REDDIT ||
+                p.startsWith("com.reddit.") ||
+                p.contains("reddit") ||
+                n == "reddit" ||
+                n.contains("reddit")
         }
     }
 }

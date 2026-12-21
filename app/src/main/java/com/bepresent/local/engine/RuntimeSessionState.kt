@@ -6,73 +6,101 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Process-wide live runtime state shared between DetoxAccessibilityService,
+ * Process-wide live runtime state shared between AppGuardService,
  * overlay activities, and MainViewModel.
  */
 object RuntimeSessionState {
 
-    private val normalUnlockExpiry = ConcurrentHashMap<String, Long>()
-    private val pauseCooldownExpiry = ConcurrentHashMap<String, Long>()
-    private val doomscrollSnoozeExpiry = ConcurrentHashMap<String, Long>()
+    private val _isGuardRunning = MutableStateFlow(false)
+    val isGuardRunning: StateFlow<Boolean> = _isGuardRunning.asStateFlow()
 
-    private val _isAccessibilityRunning = MutableStateFlow(false)
-    val isAccessibilityRunning: StateFlow<Boolean> = _isAccessibilityRunning.asStateFlow()
+    private val approvedSessions = ConcurrentHashMap.newKeySet<String>()
+    private val tempAccessExpiry = ConcurrentHashMap<String, Long>()
 
-    @Volatile
-    var currentForegroundPackage: String? = null
-
-    @Volatile
-    var currentForegroundSinceMillis: Long = 0L
+    private val openLock = Any()
+    private var localOpenDateKey: String = ""
+    private val localOpenCounts = HashMap<String, Int>()
 
     @Volatile
     var lastOverlayLaunchMillis: Long = 0L
 
     @Volatile
-    var lastShortFormBackMillis: Long = 0L
+    var currentForegroundPackage: String? = null
 
-    fun setAccessibilityRunning(running: Boolean) {
-        _isAccessibilityRunning.value = running
+    fun setGuardRunning(running: Boolean) {
+        _isGuardRunning.value = running
     }
 
-    /** Grants a temporary unlock (e.g., 5 min) after completing Normal Mode 15-30s friction. */
-    fun grantNormalUnlock(packageName: String, durationMinutes: Int = 5) {
-        normalUnlockExpiry[packageName] = System.currentTimeMillis() + durationMinutes * 60_000L
+    /** Marks the current foreground visit to [packageName] as approved after breathing pause. */
+    fun approveActiveSession(packageName: String) {
+        approvedSessions.add(packageName)
     }
 
-    fun hasActiveNormalUnlock(packageName: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        val expiry = normalUnlockExpiry[packageName] ?: return false
+    fun isSessionApproved(packageName: String): Boolean =
+        approvedSessions.contains(packageName)
+
+    fun clearApprovedSession(packageName: String) {
+        approvedSessions.remove(packageName)
+    }
+
+    fun clearAllApprovedSessions() {
+        approvedSessions.clear()
+    }
+
+    /** Grants temporary access (default 5 min) after completing the 2-minute limit wait. */
+    fun grantTempAccess(packageName: String, minutes: Int = 5) {
+        val safeMinutes = minutes.coerceAtLeast(1)
+        tempAccessExpiry[packageName] = System.currentTimeMillis() + safeMinutes * 60_000L
+    }
+
+    fun hasActiveTempAccess(
+        packageName: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        val expiry = tempAccessExpiry[packageName] ?: return false
         if (nowMillis < expiry) return true
-        normalUnlockExpiry.remove(packageName)
+        tempAccessExpiry.remove(packageName)
         return false
     }
 
-    /** Grants cooldown after user finishes the 5s Fast Awareness Pause and taps "Continue". */
-    fun grantPauseCooldown(packageName: String, cooldownSeconds: Int = 90) {
-        pauseCooldownExpiry[packageName] = System.currentTimeMillis() + cooldownSeconds * 1000L
+    fun tempAccessExpiryMillis(packageName: String): Long? {
+        val now = System.currentTimeMillis()
+        val expiry = tempAccessExpiry[packageName] ?: return null
+        if (now < expiry) return expiry
+        tempAccessExpiry.remove(packageName)
+        return null
     }
 
-    fun hasPauseCooldown(packageName: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        val expiry = pauseCooldownExpiry[packageName] ?: return false
-        if (nowMillis < expiry) return true
-        pauseCooldownExpiry.remove(packageName)
-        return false
+    /** Tracks real-time completed opens per package for [dateKey], auto-resetting on day change. */
+    fun recordLocalOpen(packageName: String, dateKey: String) {
+        synchronized(openLock) {
+            if (localOpenDateKey != dateKey) {
+                localOpenDateKey = dateKey
+                localOpenCounts.clear()
+            }
+            localOpenCounts[packageName] = (localOpenCounts[packageName] ?: 0) + 1
+        }
     }
 
-    /** Snoozes the continuous doomscroll nudge for N minutes when user taps "5 more min". */
-    fun grantDoomscrollSnooze(packageName: String, minutes: Int = 5) {
-        doomscrollSnoozeExpiry[packageName] = System.currentTimeMillis() + minutes * 60_000L
+    fun getLocalOpenCount(packageName: String, dateKey: String): Int {
+        synchronized(openLock) {
+            if (localOpenDateKey != dateKey) {
+                localOpenDateKey = dateKey
+                localOpenCounts.clear()
+                return 0
+            }
+            return localOpenCounts[packageName] ?: 0
+        }
     }
 
-    fun isDoomscrollSnoozed(packageName: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
-        val expiry = doomscrollSnoozeExpiry[packageName] ?: return false
-        if (nowMillis < expiry) return true
-        doomscrollSnoozeExpiry.remove(packageName)
-        return false
-    }
-
-    fun clearAllUnlocks() {
-        normalUnlockExpiry.clear()
-        pauseCooldownExpiry.clear()
-        doomscrollSnoozeExpiry.clear()
+    fun clearAll() {
+        approvedSessions.clear()
+        tempAccessExpiry.clear()
+        synchronized(openLock) {
+            localOpenDateKey = ""
+            localOpenCounts.clear()
+        }
+        lastOverlayLaunchMillis = 0L
+        currentForegroundPackage = null
     }
 }

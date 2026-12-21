@@ -12,6 +12,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         ) {
             val app = context.applicationContext as? BePresentApp ?: return
             app.scheduleBackgroundWorkers()
+            app.ensureGuardServiceRunningIfPermitted()
         }
     }
 }

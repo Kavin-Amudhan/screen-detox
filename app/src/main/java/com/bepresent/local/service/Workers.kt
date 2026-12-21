@@ -15,17 +15,16 @@ import com.bepresent.local.BePresentApp
 import com.bepresent.local.MainActivity
 import com.bepresent.local.R
 import com.bepresent.local.data.db.DailySnapshotEntity
-import com.bepresent.local.data.db.FocusSessionEntity
 import com.bepresent.local.data.db.PauseEventEntity
 import com.bepresent.local.engine.PresentScoreCalculator
+import com.bepresent.local.engine.RuntimeSessionState
 import com.bepresent.local.widget.BePresentWidget
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
  * Persists daily snapshot for yesterday/today, computes Present Score & streak,
- * and refreshes the Home-Screen Glance Widget.
+ * keeps the silent AppGuardService healthy if permitted, and refreshes the Glance widget.
  */
 class DayRolloverWorker(
     context: Context,
@@ -38,16 +37,18 @@ class DayRolloverWorker(
         val apps = app.database.monitoredAppDao().getAll()
         val distractingPkgs = apps.filter { it.isDistracting }.map { it.packageName }.toSet()
 
-        // Snapshot both yesterday (finalized) and today (live)
         val dates = listOf(LocalDate.now().minusDays(1), LocalDate.now())
         for (date in dates) {
             saveSnapshotForDate(app, date, settings.dailyGoalMinutes, settings.baselineDailyMinutes, distractingPkgs)
         }
 
-        // Prune raw unlock/pause events older than 45 days to keep DB tiny
         val cutoff = System.currentTimeMillis() - 45L * 24L * 60L * 60L * 1000L
         app.database.unlockEventDao().pruneOlderThan(cutoff)
         app.database.pauseEventDao().pruneOlderThan(cutoff)
+
+        if (!RuntimeSessionState.isGuardRunning.value) {
+            runCatching { app.ensureGuardServiceRunningIfPermitted() }
+        }
 
         runCatching { BePresentWidget.refreshAll(applicationContext) }
         return Result.success()
@@ -67,22 +68,13 @@ class DayRolloverWorker(
             val stayPresent = app.database.pauseEventDao()
                 .getCountByOutcome(dateKey, PauseEventEntity.OUTCOME_STAY_PRESENT)
 
-            val zone = ZoneId.systemDefault()
-            val startOfDay = date.atStartOfDay(zone).toInstant().toEpochMilli()
-            val endOfDay = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val focusMins = app.database.focusSessionDao()
-                .getSessionsSince(startOfDay)
-                .filter { it.startTimeMillis < endOfDay && it.status == FocusSessionEntity.STATUS_COMPLETED }
-                .sumOf { ((it.actualEndTimeMillis ?: it.plannedEndTimeMillis) - it.startTimeMillis) / 60_000L }
-                .toInt()
-
             val score = PresentScoreCalculator.calculate(
                 totalScreenMinutes = usage.totalMinutes,
                 distractingMinutes = usage.distractingMinutes,
                 dailyGoalMinutes = goalMinutes,
                 baselineDailyMinutes = baselineMinutes,
                 stayPresentCount = stayPresent,
-                focusMinutesCompleted = focusMins
+                focusMinutesCompleted = 0
             )
 
             val snapshot = DailySnapshotEntity(
@@ -94,7 +86,7 @@ class DayRolloverWorker(
                 goalMet = usage.totalMinutes <= goalMinutes,
                 pickupCount = pickups,
                 stayPresentCount = stayPresent,
-                focusMinutesCompleted = focusMins,
+                focusMinutesCompleted = 0,
                 estimatedMinutesSaved = score.estimatedMinutesSaved
             )
             app.database.dailySnapshotDao().upsert(snapshot)
@@ -103,10 +95,6 @@ class DayRolloverWorker(
     }
 }
 
-/**
- * Quiet daily evening recap notification summarizing today's screen time, Present Score,
- * streak status, and top distracting app.
- */
 class EveningRecapWorker(
     context: Context,
     params: WorkerParameters
@@ -144,12 +132,12 @@ class EveningRecapWorker(
         val hours = snap.totalScreenTimeMinutes / 60
         val mins = snap.totalScreenTimeMinutes % 60
         val timeText = if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
-        val topText = topDistracting?.let { " • Top: ${it.displayName} (${it.totalMinutes}m)" } ?: ""
+        val topText = topDistracting?.let { " · Top: ${it.displayName} (${it.totalMinutes}m)" } ?: ""
 
         val title = if (snap.goalMet) {
-            "Present Score ${snap.presentScore} • ${streak}-day streak"
+            "Present Score ${snap.presentScore} · ${streak}d streak"
         } else {
-            "Evening Recap • Present Score ${snap.presentScore}"
+            "Evening Recap · Present Score ${snap.presentScore}"
         }
         val body = "Today's screen time: $timeText (goal ${settings.dailyGoalMinutes / 60}h ${settings.dailyGoalMinutes % 60}m)$topText"
 
@@ -177,7 +165,6 @@ class EveningRecapWorker(
             NotificationManagerCompat.from(applicationContext).notify(9001, notification)
         }
 
-        // Reschedule tomorrow's evening recap cleanly
         app.scheduleEveningRecap(settings.eveningRecapHour, settings.eveningRecapMinute)
         return Result.success()
     }
