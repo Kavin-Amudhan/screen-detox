@@ -33,7 +33,9 @@ data class UserSettings(
     val eveningRecapHour: Int = 21,
     val eveningRecapMinute: Int = 30,
     val normalUnlockDelaySeconds: Int = 20,
-    val pauseDurationSeconds: Int = 5,
+    val pauseDurationSeconds: Int = 64,
+    val pauseBreathCycles: Int = 8,
+    val pauseCycleSeconds: Int = 8,
     val pauseCooldownSeconds: Int = 90,
     val strictDeviceAdminGuard: Boolean = false,
     val mihonDetectedPackage: String = ""
@@ -56,6 +58,8 @@ class UserPreferencesRepository(private val context: Context) {
         val EVENING_RECAP_MINUTE = intPreferencesKey("evening_recap_minute")
         val NORMAL_UNLOCK_DELAY_SECONDS = intPreferencesKey("normal_unlock_delay_seconds")
         val PAUSE_DURATION_SECONDS = intPreferencesKey("pause_duration_seconds")
+        val PAUSE_BREATH_CYCLES = intPreferencesKey("pause_breath_cycles")
+        val PAUSE_CYCLE_SECONDS = intPreferencesKey("pause_cycle_seconds")
         val PAUSE_COOLDOWN_SECONDS = intPreferencesKey("pause_cooldown_seconds")
         val STRICT_DEVICE_ADMIN_GUARD = booleanPreferencesKey("strict_device_admin_guard")
         val MIHON_DETECTED_PACKAGE = stringPreferencesKey("mihon_detected_package")
@@ -73,7 +77,9 @@ class UserPreferencesRepository(private val context: Context) {
             eveningRecapHour = prefs[Keys.EVENING_RECAP_HOUR] ?: 21,
             eveningRecapMinute = prefs[Keys.EVENING_RECAP_MINUTE] ?: 30,
             normalUnlockDelaySeconds = prefs[Keys.NORMAL_UNLOCK_DELAY_SECONDS] ?: 20,
-            pauseDurationSeconds = prefs[Keys.PAUSE_DURATION_SECONDS] ?: 5,
+            pauseDurationSeconds = prefs[Keys.PAUSE_DURATION_SECONDS] ?: 64,
+            pauseBreathCycles = prefs[Keys.PAUSE_BREATH_CYCLES] ?: 8,
+            pauseCycleSeconds = prefs[Keys.PAUSE_CYCLE_SECONDS] ?: 8,
             pauseCooldownSeconds = prefs[Keys.PAUSE_COOLDOWN_SECONDS] ?: 90,
             strictDeviceAdminGuard = prefs[Keys.STRICT_DEVICE_ADMIN_GUARD] ?: false,
             mihonDetectedPackage = prefs[Keys.MIHON_DETECTED_PACKAGE] ?: ""
@@ -101,6 +107,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.EVENING_RECAP_MINUTE] = settings.eveningRecapMinute
             prefs[Keys.NORMAL_UNLOCK_DELAY_SECONDS] = settings.normalUnlockDelaySeconds
             prefs[Keys.PAUSE_DURATION_SECONDS] = settings.pauseDurationSeconds
+            prefs[Keys.PAUSE_BREATH_CYCLES] = settings.pauseBreathCycles
+            prefs[Keys.PAUSE_CYCLE_SECONDS] = settings.pauseCycleSeconds
             prefs[Keys.PAUSE_COOLDOWN_SECONDS] = settings.pauseCooldownSeconds
             prefs[Keys.STRICT_DEVICE_ADMIN_GUARD] = settings.strictDeviceAdminGuard
             prefs[Keys.MIHON_DETECTED_PACKAGE] = settings.mihonDetectedPackage

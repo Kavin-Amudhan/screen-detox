@@ -622,9 +622,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updatePauseDuration(seconds: Int) {
-        val safe = seconds.coerceIn(3, 30)
+        val safe = seconds.coerceIn(3, 300)
         viewModelScope.launch(Dispatchers.IO) {
             app.prefs.update { it.copy(pauseDurationSeconds = safe) }
+        }
+    }
+
+    fun updatePauseBreathing(cycles: Int, cycleSeconds: Int) {
+        val safeCycles = cycles.coerceIn(1, 20)
+        val safeCycleSeconds = cycleSeconds.coerceIn(4, 16)
+        viewModelScope.launch(Dispatchers.IO) {
+            app.prefs.update {
+                it.copy(
+                    pauseBreathCycles = safeCycles,
+                    pauseCycleSeconds = safeCycleSeconds,
+                    pauseDurationSeconds = safeCycles * safeCycleSeconds
+                )
+            }
         }
     }
 

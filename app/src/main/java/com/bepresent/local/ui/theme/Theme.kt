@@ -18,39 +18,45 @@ import androidx.core.view.WindowCompat
 import com.bepresent.local.data.prefs.ThemeMode
 
 /**
- * Calm OLED Dark palette tailored for Super AMOLED displays:
- * true-black backgrounds, deep midnight surfaces, and soft luminescent aura accents.
+ * Warm Obsidian & Alabaster editorial design palette:
+ * matte charcoal obsidian surfaces, whisper-thin hairlines, tactile ivory controls,
+ * and restrained botanical / mist wellness accents.
  */
 object OledColors {
-    val PureBlack = Color(0xFF000000)
-    val MidnightBg = Color(0xFF050811)
-    val CardSurface = Color(0xFF0C1220)
-    val ElevatedSurface = Color(0xFF141D30)
-    val BorderSubtle = Color(0xFF1F2B44)
+    val PureBlack = Color(0xFF060709)
+    val MidnightBg = Color(0xFF0A0B0E)
+    val CardSurface = Color(0xFF121419)
+    val ElevatedSurface = Color(0xFF1A1D24)
+    val BorderSubtle = Color(0x14FFFFFF)
 
-    val AuraCyan = Color(0xFF38E8D6)
-    val AuraBlue = Color(0xFF4F8CFF)
-    val AuraViolet = Color(0xFF8B6BFF)
-    val AuraAmber = Color(0xFFF5B851)
-    val AuraCoral = Color(0xFFFF6B7A)
+    val AuraCyan = Color(0xFF6EE7B7)
+    val AuraBlue = Color(0xFF93A8E8)
+    val AuraViolet = Color(0xFFB4A7D6)
+    val AuraAmber = Color(0xFFE5B567)
+    val AuraCoral = Color(0xFFE07A7A)
 
-    val TextPrimary = Color(0xFFF2F6FC)
-    val TextSecondary = Color(0xFF8E9BB5)
+    val TextPrimary = Color(0xFFF4F5F7)
+    val TextSecondary = Color(0xFF8A919E)
+    val TextTertiary = Color(0xFF565C68)
+
+    val IvoryButton = Color(0xFFF3F3EF)
+    val IvoryOnButton = Color(0xFF0B0C0F)
+    val HairlineLight = Color(0x12000000)
 }
 
-private val OledDarkColorScheme = darkColorScheme(
-    primary = OledColors.AuraCyan,
-    onPrimary = OledColors.PureBlack,
-    primaryContainer = Color(0xFF0D2E35),
-    onPrimaryContainer = OledColors.AuraCyan,
-    secondary = OledColors.AuraBlue,
-    onSecondary = OledColors.PureBlack,
-    secondaryContainer = Color(0xFF132445),
-    onSecondaryContainer = Color(0xFFBBD4FF),
+private val WarmObsidianColorScheme = darkColorScheme(
+    primary = OledColors.IvoryButton,
+    onPrimary = OledColors.IvoryOnButton,
+    primaryContainer = OledColors.ElevatedSurface,
+    onPrimaryContainer = OledColors.TextPrimary,
+    secondary = OledColors.AuraCyan,
+    onSecondary = Color(0xFF071913),
+    secondaryContainer = Color(0xFF13251F),
+    onSecondaryContainer = OledColors.AuraCyan,
     tertiary = OledColors.AuraViolet,
-    onTertiary = OledColors.PureBlack,
-    tertiaryContainer = Color(0xFF231947),
-    onTertiaryContainer = Color(0xFFD7CBFF),
+    onTertiary = Color(0xFF15121E),
+    tertiaryContainer = Color(0xFF211E2B),
+    onTertiaryContainer = OledColors.AuraViolet,
     background = OledColors.PureBlack,
     onBackground = OledColors.TextPrimary,
     surface = OledColors.MidnightBg,
@@ -61,54 +67,56 @@ private val OledDarkColorScheme = darkColorScheme(
     surfaceContainerLow = OledColors.MidnightBg,
     surfaceContainer = OledColors.CardSurface,
     surfaceContainerHigh = OledColors.ElevatedSurface,
-    surfaceContainerHighest = Color(0xFF1B263E),
+    surfaceContainerHighest = Color(0xFF232731),
     outline = OledColors.BorderSubtle,
-    outlineVariant = Color(0xFF162033),
+    outlineVariant = Color(0x0DFFFFFF),
     error = OledColors.AuraCoral,
-    onError = OledColors.PureBlack,
-    errorContainer = Color(0xFF3E141C),
-    onErrorContainer = Color(0xFFFFBCC3),
-    inverseSurface = OledColors.TextPrimary,
-    inverseOnSurface = OledColors.PureBlack
+    onError = Color(0xFF1B0A0A),
+    errorContainer = Color(0xFF2C1719),
+    onErrorContainer = OledColors.AuraCoral,
+    inverseSurface = OledColors.IvoryButton,
+    inverseOnSurface = OledColors.IvoryOnButton
 )
 
-private val CalmLightColorScheme = lightColorScheme(
-    primary = Color(0xFF0B8A80),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD2F5F1),
-    onPrimaryContainer = Color(0xFF053834),
-    secondary = Color(0xFF2B67E5),
+private val WarmAlabasterColorScheme = lightColorScheme(
+    primary = Color(0xFF121417),
+    onPrimary = Color(0xFFF6F5F0),
+    primaryContainer = Color(0xFFEBEAE3),
+    onPrimaryContainer = Color(0xFF121417),
+    secondary = Color(0xFF2A7A5F),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFDBE7FF),
-    onSecondaryContainer = Color(0xFF0E2966),
-    tertiary = Color(0xFF6B4CE6),
+    secondaryContainer = Color(0xFFDFEFE9),
+    onSecondaryContainer = Color(0xFF103A2B),
+    tertiary = Color(0xFF6A5E8F),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFE9E2FF),
-    onTertiaryContainer = Color(0xFF241166),
-    background = Color(0xFFF5F7FB),
-    onBackground = Color(0xFF0F172A),
+    tertiaryContainer = Color(0xFFEDEAF5),
+    onTertiaryContainer = Color(0xFF28213D),
+    background = Color(0xFFF6F5F0),
+    onBackground = Color(0xFF121417),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFEBF0F8),
-    onSurfaceVariant = Color(0xFF52607A),
+    onSurface = Color(0xFF121417),
+    surfaceVariant = Color(0xFFEFEDE7),
+    onSurfaceVariant = Color(0xFF636873),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF8FAFD),
+    surfaceContainerLow = Color(0xFFFAF9F6),
     surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFEDF2FA),
-    surfaceContainerHighest = Color(0xFFE3EAF5),
-    outline = Color(0xFFD0DAE8),
-    outlineVariant = Color(0xFFE3EAF5),
-    error = Color(0xFFD93848),
+    surfaceContainerHigh = Color(0xFFF0EFEA),
+    surfaceContainerHighest = Color(0xFFE5E3DC),
+    outline = OledColors.HairlineLight,
+    outlineVariant = Color(0x0D000000),
+    error = Color(0xFFC25252),
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFFE0E3),
-    onErrorContainer = Color(0xFF5C0D16)
+    errorContainer = Color(0xFFFAE6E6),
+    onErrorContainer = Color(0xFF4F1616),
+    inverseSurface = Color(0xFF121417),
+    inverseOnSurface = Color(0xFFF6F5F0)
 )
 
 private val BePresentShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(22.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
@@ -123,7 +131,7 @@ fun BePresentTheme(
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
 
-    val colorScheme = if (useDarkTheme) OledDarkColorScheme else CalmLightColorScheme
+    val colorScheme = if (useDarkTheme) WarmObsidianColorScheme else WarmAlabasterColorScheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {

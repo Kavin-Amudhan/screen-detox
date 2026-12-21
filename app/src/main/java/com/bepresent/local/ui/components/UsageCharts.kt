@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,10 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,13 +24,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,11 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bepresent.local.data.usage.HistoricalDayPoint
 import com.bepresent.local.ui.theme.OledColors
+import com.bepresent.local.ui.theme.tabular
 import kotlin.math.ceil
 
 /**
- * Custom Canvas bar chart for 7-day or 30-day screen time trends with a dashed daily goal line
- * and distracting-usage overlay.
+ * Minimal editorial bar chart for 7-day and 30-day screen time trends.
+ * Tap any bar to highlight it and inspect exact day totals at top right.
  */
 @Composable
 fun DailyTrendBarChart(
@@ -54,6 +50,7 @@ fun DailyTrendBarChart(
     goalMinutes: Int,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val safeGoal = goalMinutes.coerceAtLeast(30)
     var selectedIndex by remember(points.size) { mutableIntStateOf(points.lastIndex.coerceAtLeast(-1)) }
 
@@ -62,23 +59,28 @@ fun DailyTrendBarChart(
         animProgress.snapTo(0f)
         animProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
         )
     }
 
-    val outlineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-    val mutedBarBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+    val hairlineColor = if (isDark) Color(0x10FFFFFF) else Color(0x10000000)
+    val zeroStubColor = if (isDark) Color(0x1AFFFFFF) else Color(0x18000000)
+    val goalLineColor = if (isDark) Color(0x66F3F3EF) else Color(0x55121417)
+    val onGoalColor = if (isDark) OledColors.AuraCyan else Color(0xFF2A7A5F)
+    val overGoalColor = if (isDark) OledColors.AuraCoral else Color(0xFFC25252)
+    val distractingOverlayColor = if (isDark) OledColors.AuraViolet else Color(0xFF6A5E8F)
+    val labelMuted = if (isDark) OledColors.TextTertiary else Color(0xFF8B909B)
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (points.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(170.dp),
+                    .height(168.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Usage history will appear once screen-time data is recorded.",
+                    text = "History will appear once usage is recorded",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -90,56 +92,57 @@ fun DailyTrendBarChart(
         val activeIdx = selectedIndex.coerceIn(0, points.lastIndex)
         val activePoint = points[activeIdx]
 
-        // Interactive header pill showing selected day details + goal legend
+        // Quiet editorial header: goal context on left, tapped day readout on right
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column {
                 Text(
-                    text = "${activePoint.shortLabel} • ${formatMinutes(activePoint.totalMinutes)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = "DAILY TREND",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                val statusText = if (activePoint.totalMinutes <= safeGoal) "Within goal" else "Over goal"
-                val distractingPart = if (activePoint.distractingMinutes > 0) {
-                    " • ${formatMinutes(activePoint.distractingMinutes)} distracting"
-                } else {
-                    ""
-                }
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "$statusText$distractingPart",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (activePoint.totalMinutes <= safeGoal) OledColors.AuraCyan else OledColors.AuraAmber
+                    text = "Goal · ${formatMinutes(safeGoal)}",
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = labelMuted
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(OledColors.AuraCyan.copy(alpha = 0.12f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "Goal ${formatMinutes(safeGoal)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OledColors.AuraCyan,
-                    fontWeight = FontWeight.SemiBold
+                    text = "${activePoint.shortLabel} · ${formatMinutes(activePoint.totalMinutes)}",
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                val subtitle = if (activePoint.distractingMinutes > 0) {
+                    "${formatMinutes(activePoint.distractingMinutes)} distracting"
+                } else if (activePoint.totalMinutes <= safeGoal) {
+                    "Within goal"
+                } else {
+                    "Over goal"
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = if (activePoint.totalMinutes <= safeGoal) onGoalColor else overGoalColor
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         val rawMax = maxOf(
             points.maxOfOrNull { it.totalMinutes } ?: 0,
             safeGoal
         )
-        // Round scale up to clean 30-min or 60-min ceiling with headroom above goal
         val chartMaxMinutes = run {
-            val padded = (rawMax * 1.18f).toInt().coerceAtLeast(60)
+            val padded = (rawMax * 1.15f).toInt().coerceAtLeast(60)
             val step = if (padded > 180) 60 else 30
             ceil(padded / step.toFloat()).toInt() * step
         }
@@ -148,29 +151,28 @@ fun DailyTrendBarChart(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom
         ) {
-            // Y-axis reference labels
             Column(
                 modifier = Modifier
-                    .height(156.dp)
+                    .height(152.dp)
                     .width(34.dp)
-                    .padding(end = 6.dp),
+                    .padding(end = 8.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End
             ) {
                 Text(
                     text = formatMinutes(chartMaxMinutes),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall.tabular().copy(fontSize = 10.sp),
+                    color = labelMuted
                 )
                 Text(
                     text = formatMinutes(chartMaxMinutes / 2),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall.tabular().copy(fontSize = 10.sp),
+                    color = labelMuted
                 )
                 Text(
                     text = "0m",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall.tabular().copy(fontSize = 10.sp),
+                    color = labelMuted
                 )
             }
 
@@ -178,14 +180,14 @@ fun DailyTrendBarChart(
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(156.dp)
+                        .height(152.dp)
                         .pointerInput(points) {
                             detectTapGestures { tapOffset ->
                                 if (points.isNotEmpty() && size.width > 0) {
                                     val slotWidth = size.width.toFloat() / points.size.toFloat()
-                                    val tapped = (tapOffset.x / slotWidth).toInt()
+                                    selectedIndex = (tapOffset.x / slotWidth)
+                                        .toInt()
                                         .coerceIn(0, points.lastIndex)
-                                    selectedIndex = tapped
                                 }
                             }
                         }
@@ -193,41 +195,27 @@ fun DailyTrendBarChart(
                     val w = size.width
                     val h = size.height
                     if (w <= 0f || h <= 0f) return@Canvas
+
                     val count = points.size
                     val slotWidth = w / count.toFloat()
-                    val barFraction = if (count <= 10) 0.54f else 0.64f
-                    val barWidth = (slotWidth * barFraction).coerceIn(3.dp.toPx(), 26.dp.toPx())
-                    val corner = CornerRadius(
-                        x = (barWidth / 2f).coerceAtMost(7.dp.toPx()),
-                        y = (barWidth / 2f).coerceAtMost(7.dp.toPx())
-                    )
+                    val barFraction = if (count <= 10) 0.42f else 0.56f
+                    val barWidth = (slotWidth * barFraction).coerceIn(3.dp.toPx(), 18.dp.toPx())
+                    val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
 
-                    // Subtle horizontal gridlines (top, mid, bottom)
+                    // Whisper-thin horizontal reference hairlines
                     listOf(0f, 0.5f, 1f).forEach { ratio ->
-                        val y = h * ratio
                         drawLine(
-                            color = outlineColor,
-                            start = Offset(0f, y),
-                            end = Offset(w, y),
-                            strokeWidth = 1.dp.toPx()
+                            color = hairlineColor,
+                            start = Offset(0f, h * ratio),
+                            end = Offset(w, h * ratio),
+                            strokeWidth = 0.75.dp.toPx()
                         )
                     }
 
-                    // Bars
+                    // Slim matte bars
                     points.forEachIndexed { idx, pt ->
                         val xLeft = idx * slotWidth + (slotWidth - barWidth) / 2f
                         val isSelected = idx == activeIdx
-
-                        // Subtle highlight column behind selected bar
-                        if (isSelected) {
-                            drawRoundRect(
-                                color = OledColors.AuraBlue.copy(alpha = 0.09f),
-                                topLeft = Offset(idx * slotWidth + 1.dp.toPx(), 0f),
-                                size = Size((slotWidth - 2.dp.toPx()).coerceAtLeast(1f), h),
-                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                            )
-                        }
-
                         val totalRatio = (pt.totalMinutes.toFloat() / chartMaxMinutes.toFloat())
                             .coerceIn(0f, 1f) * animProgress.value
                         val barHeight = (h * totalRatio).coerceAtLeast(
@@ -236,48 +224,31 @@ fun DailyTrendBarChart(
 
                         if (barHeight > 0f) {
                             val topY = h - barHeight
-                            val overRatio = pt.totalMinutes.toFloat() / safeGoal.toFloat()
-                            val topColor = when {
-                                pt.totalMinutes <= safeGoal -> OledColors.AuraCyan
-                                overRatio <= 1.3f -> OledColors.AuraAmber
-                                else -> OledColors.AuraCoral
-                            }
-                            val bottomColor = when {
-                                pt.totalMinutes <= safeGoal -> OledColors.AuraBlue.copy(alpha = 0.65f)
-                                overRatio <= 1.3f -> OledColors.AuraAmber.copy(alpha = 0.45f)
-                                else -> OledColors.AuraCoral.copy(alpha = 0.48f)
-                            }
+                            val baseTone = if (pt.totalMinutes <= safeGoal) onGoalColor else overGoalColor
+                            val barColor = if (isSelected) baseTone else baseTone.copy(alpha = 0.40f)
 
                             drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        if (isSelected) topColor else topColor.copy(alpha = 0.85f),
-                                        bottomColor
-                                    ),
-                                    startY = topY,
-                                    endY = h
-                                ),
+                                color = barColor,
                                 topLeft = Offset(xLeft, topY),
                                 size = Size(barWidth, barHeight),
                                 cornerRadius = corner
                             )
 
-                            // Distracting share inner bar at base
+                            // Subtle distracting share indicator at the base of the bar
                             val clampedDistracting = pt.distractingMinutes.coerceIn(0, pt.totalMinutes)
                             if (clampedDistracting > 0) {
-                                val distHeight = (h * (clampedDistracting.toFloat() / chartMaxMinutes.toFloat()) * animProgress.value)
+                                val distH = (h * (clampedDistracting.toFloat() / chartMaxMinutes.toFloat()) * animProgress.value)
                                     .coerceIn(2.dp.toPx(), barHeight)
                                 drawRoundRect(
-                                    color = OledColors.AuraViolet.copy(alpha = if (isSelected) 0.72f else 0.50f),
-                                    topLeft = Offset(xLeft, h - distHeight),
-                                    size = Size(barWidth, distHeight),
+                                    color = distractingOverlayColor.copy(alpha = if (isSelected) 0.55f else 0.25f),
+                                    topLeft = Offset(xLeft, h - distH),
+                                    size = Size(barWidth, distH),
                                     cornerRadius = corner
                                 )
                             }
                         } else {
-                            // Tiny baseline stub for 0-min days
                             drawRoundRect(
-                                color = mutedBarBg,
+                                color = zeroStubColor,
                                 topLeft = Offset(xLeft, h - 2.dp.toPx()),
                                 size = Size(barWidth, 2.dp.toPx()),
                                 cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
@@ -285,21 +256,20 @@ fun DailyTrendBarChart(
                         }
                     }
 
-                    // Dashed daily goal line on top of bars
+                    // Delicate dashed goal line
                     val goalRatio = (safeGoal.toFloat() / chartMaxMinutes.toFloat()).coerceIn(0f, 1f)
                     val goalY = h * (1f - goalRatio)
                     drawLine(
-                        color = OledColors.AuraCyan.copy(alpha = 0.85f),
+                        color = goalLineColor,
                         start = Offset(0f, goalY),
                         end = Offset(w, goalY),
-                        strokeWidth = 1.6.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // X-axis labels (all for 7d, cleanly sampled for 30d)
                 if (points.size <= 10) {
                     Row(modifier = Modifier.fillMaxWidth()) {
                         points.forEachIndexed { idx, pt ->
@@ -308,14 +278,14 @@ fun DailyTrendBarChart(
                                 text = pt.shortLabel,
                                 modifier = Modifier.weight(1f),
                                 textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.labelSmall.copy(
+                                style = MaterialTheme.typography.bodySmall.tabular().copy(
                                     fontSize = 10.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                 ),
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.onSurface
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                    labelMuted
                                 },
                                 maxLines = 1
                             )
@@ -336,8 +306,8 @@ fun DailyTrendBarChart(
                         labelIndices.forEach { idx ->
                             Text(
                                 text = points[idx].shortLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall.tabular().copy(fontSize = 10.sp),
+                                color = labelMuted,
                                 maxLines = 1
                             )
                         }
@@ -345,30 +315,19 @@ fun DailyTrendBarChart(
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Compact legend row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ChartLegendDot(color = OledColors.AuraCyan, label = "On Goal")
-            ChartLegendDot(color = OledColors.AuraCoral, label = "Over Goal")
-            ChartLegendDot(color = OledColors.AuraViolet, label = "Distracting")
-        }
     }
 }
 
 /**
- * 24-hour OLED bar chart highlighting peak screen-time hours across today.
+ * Minimal 24-hour editorial bar chart highlighting peak hours today.
+ * Tap any hour bar to inspect exact hour and minutes at top right.
  */
 @Composable
 fun HourlyUsageChart(
     hourlyMinutes: List<Int>,
     modifier: Modifier = Modifier
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val buckets = remember(hourlyMinutes) {
         List(24) { hour -> hourlyMinutes.getOrElse(hour) { 0 }.coerceAtLeast(0) }
     }
@@ -382,70 +341,80 @@ fun HourlyUsageChart(
         animProgress.snapTo(0f)
         animProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 540, easing = FastOutSlowInEasing)
         )
     }
 
-    val outlineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-    val emptyTickColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
+    val hairlineColor = if (isDark) Color(0x10FFFFFF) else Color(0x10000000)
+    val zeroStubColor = if (isDark) Color(0x1AFFFFFF) else Color(0x18000000)
+    val baseBarColor = if (isDark) OledColors.AuraBlue else Color(0xFF4A67B0)
+    val peakBarColor = if (isDark) OledColors.AuraCyan else Color(0xFF2A7A5F)
+    val heavyBarColor = if (isDark) OledColors.AuraAmber else Color(0xFFB57F2A)
+    val labelMuted = if (isDark) OledColors.TextTertiary else Color(0xFF8B909B)
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
+            Column {
+                Text(
+                    text = "HOURLY RHYTHM",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = if (peakMinutes > 0) {
+                        "Peak · ${formatHourShort(peakHour)}"
+                    } else {
+                        "Today"
+                    },
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = labelMuted
+                )
+            }
+
             if (selectedHour in 0..23 && buckets[selectedHour] > 0) {
                 val mins = buckets[selectedHour]
                 val isPeak = selectedHour == peakHour
-                Text(
-                    text = "${formatHourLabel(selectedHour)} – ${formatHourLabel((selectedHour + 1) % 24)} • ${formatMinutes(mins)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (isPeak) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(OledColors.AuraViolet.copy(alpha = 0.16f))
-                            .padding(horizontal = 10.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "Peak Hour",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OledColors.AuraViolet,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${formatHourShort(selectedHour)} · ${formatMinutes(mins)}",
+                        style = MaterialTheme.typography.titleSmall.tabular(),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isPeak) "Peak hour" else "${formatHourShort(selectedHour)} – ${formatHourShort((selectedHour + 1) % 24)}",
+                        style = MaterialTheme.typography.bodySmall.tabular(),
+                        color = if (isPeak) peakBarColor else labelMuted
+                    )
                 }
             } else {
                 Text(
-                    text = if (peakMinutes > 0) {
-                        "Peak: ${formatHourLabel(peakHour)} (${formatMinutes(peakMinutes)})"
-                    } else {
-                        "No hourly usage recorded yet today"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "0m",
+                    style = MaterialTheme.typography.titleSmall.tabular(),
+                    color = labelMuted
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         val scaleMax = maxOf(peakMinutes, 30)
 
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(124.dp)
+                .height(126.dp)
                 .pointerInput(buckets) {
                     detectTapGestures { tapOffset ->
                         if (size.width > 0) {
                             val slotW = size.width / 24f
-                            val hour = (tapOffset.x / slotW).toInt().coerceIn(0, 23)
-                            selectedHour = hour
+                            selectedHour = (tapOffset.x / slotW).toInt().coerceIn(0, 23)
                         }
                     }
                 }
@@ -453,17 +422,17 @@ fun HourlyUsageChart(
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
+
             val slotW = w / 24f
-            val barW = (slotW * 0.62f).coerceIn(3.dp.toPx(), 12.dp.toPx())
+            val barW = (slotW * 0.54f).coerceIn(3.dp.toPx(), 10.dp.toPx())
             val corner = CornerRadius(barW / 2f, barW / 2f)
 
-            // Reference lines at 50% and 100%
             listOf(0f, 0.5f, 1f).forEach { r ->
                 drawLine(
-                    color = outlineColor,
+                    color = hairlineColor,
                     start = Offset(0f, h * r),
                     end = Offset(w, h * r),
-                    strokeWidth = 1.dp.toPx()
+                    strokeWidth = 0.75.dp.toPx()
                 )
             }
 
@@ -472,47 +441,31 @@ fun HourlyUsageChart(
                 val isSelected = hour == selectedHour
                 val isPeak = hour == peakHour && peakMinutes > 0
 
-                if (isSelected) {
-                    drawRoundRect(
-                        color = OledColors.AuraViolet.copy(alpha = 0.12f),
-                        topLeft = Offset(hour * slotW, 0f),
-                        size = Size(slotW, h),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                    )
-                }
-
                 if (mins > 0) {
                     val ratio = (mins.toFloat() / scaleMax.toFloat()).coerceIn(0f, 1f) * animProgress.value
                     val barH = (h * ratio).coerceAtLeast(3.dp.toPx())
                     val topY = h - barH
 
-                    val topColor = when {
-                        isPeak && mins >= 35 -> OledColors.AuraCoral
-                        isPeak -> OledColors.AuraViolet
-                        mins >= 35 -> OledColors.AuraAmber
-                        else -> OledColors.AuraCyan
+                    val tone = when {
+                        mins >= 40 -> heavyBarColor
+                        isPeak -> peakBarColor
+                        else -> baseBarColor
                     }
-                    val bottomColor = when {
-                        isPeak -> OledColors.AuraBlue.copy(alpha = 0.58f)
-                        else -> OledColors.AuraBlue.copy(alpha = 0.45f)
+                    val color = when {
+                        isSelected -> tone
+                        selectedHour in 0..23 -> tone.copy(alpha = 0.36f)
+                        else -> tone.copy(alpha = 0.78f)
                     }
 
                     drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                if (isSelected || isPeak) topColor else topColor.copy(alpha = 0.82f),
-                                bottomColor
-                            ),
-                            startY = topY,
-                            endY = h
-                        ),
+                        color = color,
                         topLeft = Offset(x, topY),
                         size = Size(barW, barH),
                         cornerRadius = corner
                     )
                 } else {
                     drawRoundRect(
-                        color = emptyTickColor,
+                        color = zeroStubColor,
                         topLeft = Offset(x, h - 2.dp.toPx()),
                         size = Size(barW, 2.dp.toPx()),
                         cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
@@ -521,7 +474,7 @@ fun HourlyUsageChart(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -530,33 +483,15 @@ fun HourlyUsageChart(
             listOf("12a", "6a", "12p", "6p", "11p").forEach { marker ->
                 Text(
                     text = marker,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.bodySmall.tabular().copy(fontSize = 10.sp),
+                    color = labelMuted
                 )
             }
         }
     }
 }
 
-@Composable
-private fun ChartLegendDot(color: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-private fun formatHourLabel(hour: Int): String {
+private fun formatHourShort(hour: Int): String {
     val h = ((hour % 24) + 24) % 24
     return when {
         h == 0 -> "12 AM"

@@ -360,6 +360,8 @@ class DetoxAccessibilityService : AccessibilityService() {
             putExtra(OverlayIntentContract.EXTRA_TODAY_OPENS, decision.todayOpenCount)
             putExtra(OverlayIntentContract.EXTRA_TODAY_USED_MINUTES, decision.todayUsedMinutes)
             putExtra(OverlayIntentContract.EXTRA_PAUSE_SECONDS, settings.pauseDurationSeconds)
+            putExtra(OverlayIntentContract.EXTRA_PAUSE_CYCLES, settings.pauseBreathCycles)
+            putExtra(OverlayIntentContract.EXTRA_PAUSE_CYCLE_SECONDS, settings.pauseCycleSeconds)
             putExtra(OverlayIntentContract.EXTRA_PAUSE_COOLDOWN_SECONDS, settings.pauseCooldownSeconds)
         }
         startActivity(intent)

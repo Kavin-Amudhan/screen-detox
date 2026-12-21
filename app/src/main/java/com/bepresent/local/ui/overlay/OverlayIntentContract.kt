@@ -6,6 +6,8 @@ object OverlayIntentContract {
     const val EXTRA_TODAY_OPENS = "extra_today_opens"
     const val EXTRA_TODAY_USED_MINUTES = "extra_today_used_minutes"
     const val EXTRA_PAUSE_SECONDS = "extra_pause_seconds"
+    const val EXTRA_PAUSE_CYCLES = "extra_pause_cycles"
+    const val EXTRA_PAUSE_CYCLE_SECONDS = "extra_pause_cycle_seconds"
     const val EXTRA_PAUSE_COOLDOWN_SECONDS = "extra_pause_cooldown_seconds"
 
     const val EXTRA_BLOCK_REASON = "extra_block_reason"
