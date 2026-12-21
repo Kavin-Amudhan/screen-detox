@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BePresent Local</string>
+    <string name="accessibility_service_label">BePresent Local Shield</string>
+    <string name="accessibility_service_description">Detects restricted apps, Focus Sessions, daily limits, doomscrolling, and Instagram Reels / YouTube Shorts locally on your device. No personal text or keystrokes are ever recorded or sent anywhere.</string>
+    <string name="device_admin_label">BePresent Strict Mode Guard</string>
+    <string name="device_admin_description">Prevents accidental or impulsive uninstall of BePresent Local while a Strict Mode Focus Session or Schedule is active.</string>
+    <string name="widget_label">BePresent Focus &amp; Score</string>
+    <string name="widget_description">Shows today\'s screen time, Present Score, streak, and 1-tap Focus start.</string>
+</resources>

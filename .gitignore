@@ -1,0 +1,40 @@
+# Local configuration & signing secrets (NEVER commit)
+local.properties
+local-release.jks
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
+
+# Gradle & build outputs
+.gradle/
+build/
+app/build/
+*/build/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+
+# Android artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# IDE & captures
+.idea/
+*.iml
+*.ipr
+*.iws
+.navigation/
+captures/
+output.json
+
+# Logs & OS files
+*.log
+hs_err_pid*
+.DS_Store
+Thumbs.db
+desktop.ini
