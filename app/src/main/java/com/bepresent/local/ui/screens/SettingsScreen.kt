@@ -69,7 +69,7 @@ fun SettingsScreen(
     val hairline = if (isDark) OledColors.BorderSubtle else OledColors.HairlineLight
     val sageColor = if (isDark) OledColors.AuraCyan else Color(0xFF2A7A5F)
 
-    val totalPauseSeconds = settings.pauseBreathCycles * settings.pauseCycleSeconds
+    val totalPauseSeconds = settings.pauseBreathCycles.toLong() * settings.pauseCycleSeconds.toLong()
     val goalPresets = listOf(90, 120, 150, 180, 240)
 
     LazyColumn(
@@ -181,7 +181,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "${settings.pauseBreathCycles} breaths × ${settings.pauseCycleSeconds}s = ${totalPauseSeconds}s total",
+                            text = "${settings.pauseBreathCycles} breaths × ${settings.pauseCycleSeconds}s = ${formatTotalPauseSeconds(totalPauseSeconds)} total",
                             style = MaterialTheme.typography.bodySmall.tabular(),
                             color = sageColor
                         )
@@ -189,12 +189,17 @@ fun SettingsScreen(
 
                     EditorialHairline(modifier = Modifier.padding(vertical = 14.dp))
 
-                    // Breaths Stepper (1..12)
+                    // Breaths Stepper (>= 1, uncapped)
                     StepperSettingRow(
                         title = "Breaths",
                         valueText = "${settings.pauseBreathCycles}",
                         canDecrease = settings.pauseBreathCycles > 1,
-                        canIncrease = settings.pauseBreathCycles < 12,
+                        onDecreaseByFive = {
+                            onUpdatePauseBreathing(
+                                (settings.pauseBreathCycles - 5).coerceAtLeast(1),
+                                settings.pauseCycleSeconds
+                            )
+                        },
                         onDecrease = {
                             onUpdatePauseBreathing(
                                 (settings.pauseBreathCycles - 1).coerceAtLeast(1),
@@ -203,7 +208,13 @@ fun SettingsScreen(
                         },
                         onIncrease = {
                             onUpdatePauseBreathing(
-                                (settings.pauseBreathCycles + 1).coerceAtMost(12),
+                                settings.pauseBreathCycles + 1,
+                                settings.pauseCycleSeconds
+                            )
+                        },
+                        onIncreaseByFive = {
+                            onUpdatePauseBreathing(
+                                settings.pauseBreathCycles + 5,
                                 settings.pauseCycleSeconds
                             )
                         }
@@ -211,22 +222,33 @@ fun SettingsScreen(
 
                     EditorialHairline(modifier = Modifier.padding(vertical = 14.dp))
 
-                    // Seconds per breath Stepper (4..12)
+                    // Seconds per breath Stepper (>= 2, uncapped)
                     StepperSettingRow(
                         title = "Seconds per breath",
                         valueText = "${settings.pauseCycleSeconds}s",
-                        canDecrease = settings.pauseCycleSeconds > 4,
-                        canIncrease = settings.pauseCycleSeconds < 12,
+                        canDecrease = settings.pauseCycleSeconds > 2,
+                        onDecreaseByFive = {
+                            onUpdatePauseBreathing(
+                                settings.pauseBreathCycles,
+                                (settings.pauseCycleSeconds - 5).coerceAtLeast(2)
+                            )
+                        },
                         onDecrease = {
                             onUpdatePauseBreathing(
                                 settings.pauseBreathCycles,
-                                (settings.pauseCycleSeconds - 1).coerceAtLeast(4)
+                                (settings.pauseCycleSeconds - 1).coerceAtLeast(2)
                             )
                         },
                         onIncrease = {
                             onUpdatePauseBreathing(
                                 settings.pauseBreathCycles,
-                                (settings.pauseCycleSeconds + 1).coerceAtMost(12)
+                                settings.pauseCycleSeconds + 1
+                            )
+                        },
+                        onIncreaseByFive = {
+                            onUpdatePauseBreathing(
+                                settings.pauseBreathCycles,
+                                settings.pauseCycleSeconds + 5
                             )
                         }
                     )
@@ -339,14 +361,14 @@ private fun StepperSettingRow(
     title: String,
     valueText: String,
     canDecrease: Boolean,
-    canIncrease: Boolean,
+    onDecreaseByFive: () -> Unit,
     onDecrease: () -> Unit,
-    onIncrease: () -> Unit
+    onIncrease: () -> Unit,
+    onIncreaseByFive: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = title,
@@ -355,9 +377,15 @@ private fun StepperSettingRow(
         )
 
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            StepperTextPill(
+                label = "−5",
+                enabled = canDecrease,
+                onClick = onDecreaseByFive
+            )
             StepperCircleButton(
                 icon = Icons.Rounded.Remove,
                 contentDescription = "Decrease $title",
@@ -366,18 +394,65 @@ private fun StepperSettingRow(
             )
             Text(
                 text = valueText,
-                style = MaterialTheme.typography.titleMedium.tabular(),
+                style = MaterialTheme.typography.titleLarge.tabular(),
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(min = 34.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(min = 44.dp)
             )
             StepperCircleButton(
                 icon = Icons.Rounded.Add,
                 contentDescription = "Increase $title",
-                enabled = canIncrease,
+                enabled = true,
                 onClick = onIncrease
             )
+            StepperTextPill(
+                label = "+5",
+                enabled = true,
+                onClick = onIncreaseByFive
+            )
         }
+    }
+}
+
+@Composable
+private fun StepperTextPill(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .widthIn(min = 42.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.tabular(),
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+            }
+        )
+    }
+}
+
+private fun formatTotalPauseSeconds(totalSeconds: Long): String {
+    val safe = totalSeconds.coerceAtLeast(0L)
+    val hours = safe / 3600L
+    val mins = (safe % 3600L) / 60L
+    val secs = safe % 60L
+    return when {
+        hours > 0L -> "${hours}h ${mins}m ${secs}s"
+        mins > 0L -> "${mins}m ${secs}s"
+        else -> "${secs}s"
     }
 }
 
