@@ -168,6 +168,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            todayDateKeyFlow
+                .flatMapLatest { dateKey ->
+                    app.database.pauseEventDao()
+                        .observeEventsForDateByOutcome(dateKey, PauseEventEntity.OUTCOME_CONTINUE)
+                }
+                .collectLatest { continueEvents ->
+                    cachedPersistedContinuesByPkg = continueEvents
+                        .groupingBy { it.packageName }
+                        .eachCount()
+                    _uiState.update { recomputeDerivedMetrics(it) }
+                }
+        }
+
+        viewModelScope.launch {
             RuntimeSessionState.isGuardRunning.collectLatest { running ->
                 _uiState.update { it.copy(isGuardRunning = running) }
             }
@@ -229,13 +243,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val todayKey = app.usageStatsRepository.todayDateKey()
             val continuesMap = withContext(Dispatchers.IO) {
-                monitored.associate { entity ->
-                    entity.packageName to app.database.pauseEventDao().getCountForPackageAndOutcome(
-                        dateKey = todayKey,
-                        packageName = entity.packageName,
-                        outcome = PauseEventEntity.OUTCOME_CONTINUE
-                    )
-                }
+                app.database.pauseEventDao()
+                    .getEventsForDateByOutcome(todayKey, PauseEventEntity.OUTCOME_CONTINUE)
+                    .groupingBy { it.packageName }
+                    .eachCount()
             }
 
             cachedRawOsHistory30 = osHistory30
@@ -311,14 +322,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updatePauseBreathing(cycles: Int, cycleSeconds: Int) {
-        val safeCycles = cycles.coerceIn(1, 20)
-        val safeCycleSeconds = cycleSeconds.coerceIn(4, 16)
+        val safeCycles = cycles.coerceAtLeast(1)
+        val safeCycleSeconds = cycleSeconds.coerceAtLeast(2)
+        val safeTotalSeconds = (safeCycles.toLong() * safeCycleSeconds.toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
         viewModelScope.launch(Dispatchers.IO) {
             app.prefs.update {
                 it.copy(
                     pauseBreathCycles = safeCycles,
                     pauseCycleSeconds = safeCycleSeconds,
-                    pauseDurationSeconds = safeCycles * safeCycleSeconds
+                    pauseDurationSeconds = safeTotalSeconds
                 )
             }
             RuntimeSessionState.clearAllApprovedSessions()
@@ -442,16 +456,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return monitored.map { entity ->
             val stat = todayUsage?.usageFor(entity.packageName)
             val usedMinutes = stat?.totalMinutes ?: 0
-            val osOpens = stat?.openCount ?: 0
             val localOpens = RuntimeSessionState.getLocalOpenCount(entity.packageName, todayKey)
             val persistedContinues = cachedPersistedContinuesByPkg[entity.packageName] ?: 0
-            val effectiveOpens = maxOf(osOpens, localOpens, persistedContinues)
+            val confirmedOpens = maxOf(persistedContinues, localOpens)
             val tempExpiry = RuntimeSessionState.tempAccessExpiryMillis(entity.packageName)
 
             GuardedAppLiveStatus(
                 entity = entity,
                 usedMinutes = usedMinutes,
-                openCount = effectiveOpens,
+                openCount = confirmedOpens,
                 icon = iconsByPkg[entity.packageName],
                 hasActiveTempAccess = tempExpiry != null && now < tempExpiry,
                 tempAccessExpiryMillis = tempExpiry

@@ -346,21 +346,21 @@ class AppGuardService : Service() {
         val usage = app.usageStatsRepository.getTodayUsageForPackage(pkg)
         val localOpens = RuntimeSessionState.getLocalOpenCount(pkg, todayKey)
         val persistedContinues = runCatching {
-            app.database.pauseEventDao().getCountForPackageAndOutcome(
+            app.database.pauseEventDao().getCountForPackageByOutcome(
                 dateKey = todayKey,
                 packageName = pkg,
                 outcome = PauseEventEntity.OUTCOME_CONTINUE
             )
         }.getOrDefault(0)
-        val priorOsOpens = (usage.openCount - 1).coerceAtLeast(0)
-        val effectiveOpenCount = maxOf(localOpens, persistedContinues, priorOsOpens)
+        // Count ONLY confirmed entered opens (never raw UsageStats ACTIVITY_RESUMED before breathing finishes)
+        val todayOpens = maxOf(persistedContinues, localOpens)
 
         val ctx = PolicyContext(
             packageName = pkg,
             nowMillis = now,
             monitoredApps = cachedApps,
             todayUsedMinutes = usage.totalMinutes,
-            todayOpenCount = effectiveOpenCount,
+            todayOpenCount = todayOpens,
             hasActiveTempAccess = RuntimeSessionState.hasActiveTempAccess(pkg, now),
             isSessionApproved = RuntimeSessionState.isSessionApproved(pkg),
             launcherPackages = launcherPackages,
@@ -370,8 +370,10 @@ class AppGuardService : Service() {
         when (val decision = PolicyEvaluator.evaluate(ctx)) {
             is PolicyDecision.Allow -> {
                 if (!ctx.hasActiveTempAccess && !ctx.isSessionApproved) {
-                    RuntimeSessionState.approveActiveSession(pkg)
+                    // Guarded app without breathing pause: user actually entered the app -> record 1 confirmed open
+                    logPauseEvent(pkg, PauseEventEntity.OUTCOME_CONTINUE)
                     RuntimeSessionState.recordLocalOpen(pkg, todayKey)
+                    RuntimeSessionState.approveActiveSession(pkg)
                 }
                 lastEvaluatedLiveCheckMillis = now
             }
@@ -383,6 +385,7 @@ class AppGuardService : Service() {
             }
 
             is PolicyDecision.BreathingPause -> {
+                // Do NOT count an open here; FastAwarenessPauseActivity logs OUTCOME_CONTINUE only on confirmed entry
                 RuntimeSessionState.lastOverlayLaunchMillis = System.currentTimeMillis()
                 launchBreathingPause(decision)
             }

@@ -148,6 +148,15 @@ interface PauseEventDao {
     @Query("SELECT COUNT(*) FROM pause_events WHERE dateKey = :dateKey AND packageName = :packageName AND outcome = :outcome")
     suspend fun getCountForPackageAndOutcome(dateKey: String, packageName: String, outcome: String): Int
 
+    @Query("SELECT COUNT(*) FROM pause_events WHERE dateKey = :dateKey AND packageName = :packageName AND outcome = :outcome")
+    suspend fun getCountForPackageByOutcome(dateKey: String, packageName: String, outcome: String): Int
+
+    @Query("SELECT * FROM pause_events WHERE dateKey = :dateKey AND outcome = :outcome")
+    suspend fun getEventsForDateByOutcome(dateKey: String, outcome: String): List<PauseEventEntity>
+
+    @Query("SELECT * FROM pause_events WHERE dateKey = :dateKey AND outcome = :outcome")
+    fun observeEventsForDateByOutcome(dateKey: String, outcome: String): Flow<List<PauseEventEntity>>
+
     @Query("SELECT * FROM pause_events")
     suspend fun getAll(): List<PauseEventEntity>
 

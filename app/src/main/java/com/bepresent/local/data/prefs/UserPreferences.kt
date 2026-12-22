@@ -79,8 +79,8 @@ class UserPreferencesRepository(private val context: Context) {
             dailyGoalMinutes = prefs[Keys.DAILY_GOAL_MINUTES] ?: 150,
             baselineDailyMinutes = prefs[Keys.BASELINE_DAILY_MINUTES] ?: 240,
             themeMode = prefs[Keys.THEME_MODE] ?: ThemeMode.OLED_DARK.name,
-            pauseBreathCycles = prefs[Keys.PAUSE_BREATH_CYCLES] ?: 8,
-            pauseCycleSeconds = prefs[Keys.PAUSE_CYCLE_SECONDS] ?: 8,
+            pauseBreathCycles = (prefs[Keys.PAUSE_BREATH_CYCLES] ?: 8).coerceAtLeast(1),
+            pauseCycleSeconds = (prefs[Keys.PAUSE_CYCLE_SECONDS] ?: 8).coerceAtLeast(2),
             tempAccessWaitSeconds = prefs[Keys.TEMP_ACCESS_WAIT_SECONDS] ?: 120,
             tempAccessGrantMinutes = prefs[Keys.TEMP_ACCESS_GRANT_MINUTES] ?: 5,
             pauseDurationSeconds = prefs[Keys.PAUSE_DURATION_SECONDS] ?: 64,
@@ -111,8 +111,8 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.DAILY_GOAL_MINUTES] = settings.dailyGoalMinutes
             prefs[Keys.BASELINE_DAILY_MINUTES] = settings.baselineDailyMinutes
             prefs[Keys.THEME_MODE] = settings.themeMode
-            prefs[Keys.PAUSE_BREATH_CYCLES] = settings.pauseBreathCycles
-            prefs[Keys.PAUSE_CYCLE_SECONDS] = settings.pauseCycleSeconds
+            prefs[Keys.PAUSE_BREATH_CYCLES] = settings.pauseBreathCycles.coerceAtLeast(1)
+            prefs[Keys.PAUSE_CYCLE_SECONDS] = settings.pauseCycleSeconds.coerceAtLeast(2)
             prefs[Keys.TEMP_ACCESS_WAIT_SECONDS] = settings.tempAccessWaitSeconds
             prefs[Keys.TEMP_ACCESS_GRANT_MINUTES] = settings.tempAccessGrantMinutes
             prefs[Keys.PAUSE_DURATION_SECONDS] = settings.pauseDurationSeconds
