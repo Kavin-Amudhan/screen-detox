@@ -446,4 +446,66 @@ class PolicyEvaluatorTest {
         assertEquals(2, RuntimeSessionState.getLocalOpenCount(pkg, "2026-12-22"))
         assertEquals(0, RuntimeSessionState.getLocalOpenCount(pkg, "2026-12-23"))
     }
+
+    @Test
+    fun confirmedEntryOpenCounting_stayPresentDoesNotConsumeOpensUntilEntryConfirmed() {
+        val pkg = "com.instagram.android"
+        val dateKey = "2026-12-22"
+        val insta = guardedApp(
+            packageName = pkg,
+            displayName = "Instagram",
+            dailyTimeLimitMinutes = 45,
+            dailyOpenLimit = 10,
+            mindfulPauseEnabled = true
+        )
+        val apps = mapOf(pkg to insta)
+
+        // 15 attempts where user taps "Stay Present" (no confirmed entry -> recordLocalOpen NOT called)
+        repeat(15) {
+            val confirmedOpens = RuntimeSessionState.getLocalOpenCount(pkg, dateKey)
+            assertEquals(0, confirmedOpens)
+            val decision = PolicyEvaluator.evaluate(
+                baseContext(
+                    packageName = pkg,
+                    monitoredApps = apps,
+                    todayUsedMinutes = 5,
+                    todayOpenCount = confirmedOpens,
+                    isSessionApproved = false
+                )
+            )
+            assertTrue("Stay Present must never consume daily open quota", decision is PolicyDecision.BreathingPause)
+        }
+
+        // Now user completes breathing and confirms entry 10 times
+        repeat(10) { attemptIndex ->
+            val confirmedBefore = RuntimeSessionState.getLocalOpenCount(pkg, dateKey)
+            assertEquals(attemptIndex, confirmedBefore)
+            val decision = PolicyEvaluator.evaluate(
+                baseContext(
+                    packageName = pkg,
+                    monitoredApps = apps,
+                    todayUsedMinutes = 5,
+                    todayOpenCount = confirmedBefore,
+                    isSessionApproved = false
+                )
+            )
+            assertTrue(decision is PolicyDecision.BreathingPause)
+            RuntimeSessionState.recordLocalOpen(pkg, dateKey)
+        }
+
+        // 11th launch sees 10 confirmed opens -> hits DAILY_OPEN_LIMIT
+        val confirmedOpens = RuntimeSessionState.getLocalOpenCount(pkg, dateKey)
+        assertEquals(10, confirmedOpens)
+        val blocked = PolicyEvaluator.evaluate(
+            baseContext(
+                packageName = pkg,
+                monitoredApps = apps,
+                todayUsedMinutes = 5,
+                todayOpenCount = confirmedOpens,
+                isSessionApproved = false
+            )
+        )
+        assertTrue(blocked is PolicyDecision.LimitReached)
+        assertEquals(LimitReason.DAILY_OPEN_LIMIT, (blocked as PolicyDecision.LimitReached).reason)
+    }
 }

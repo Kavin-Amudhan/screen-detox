@@ -282,6 +282,34 @@ class BackupSerializationTest {
     }
 
     @Test
+    fun roundTrip_preservesUncappedBreathingSettingsAbove12() {
+        val payload = LocalBackupPayload(
+            exportedAtMillis = 1_750_500_000_000L,
+            settings = UserSettings(
+                pauseBreathCycles = 25,
+                pauseCycleSeconds = 20,
+                pauseDurationSeconds = 500
+            ),
+            monitoredApps = emptyList(),
+            schedules = emptyList(),
+            focusSessions = emptyList(),
+            dailySnapshots = emptyList(),
+            unlockEvents = emptyList(),
+            pauseEvents = emptyList()
+        )
+
+        val encoded = json.encodeToString(payload)
+        assertTrue(encoded.contains("\"pauseBreathCycles\": 25"))
+        assertTrue(encoded.contains("\"pauseCycleSeconds\": 20"))
+        assertTrue(encoded.contains("\"pauseDurationSeconds\": 500"))
+
+        val decoded = json.decodeFromString<LocalBackupPayload>(encoded)
+        assertEquals(25, decoded.settings.pauseBreathCycles)
+        assertEquals(20, decoded.settings.pauseCycleSeconds)
+        assertEquals(500, decoded.settings.pauseDurationSeconds)
+    }
+
+    @Test
     fun decode_malformedJsonThrowsSerializationException() {
         val broken = """{ "schemaVersion": 1, "settings": [not-an-object] }"""
         try {
