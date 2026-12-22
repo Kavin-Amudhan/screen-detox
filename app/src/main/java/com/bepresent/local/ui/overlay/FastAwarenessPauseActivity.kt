@@ -19,9 +19,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,7 +31,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,21 +58,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import com.bepresent.local.BePresentApp
 import com.bepresent.local.data.db.PauseEventEntity
 import com.bepresent.local.data.prefs.ThemeMode
@@ -91,6 +84,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.PI
@@ -128,7 +122,7 @@ class FastAwarenessPauseActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Keep the display gently awake across all 8 x 8s breathing cycles
+        // Keep the display awake across the entire mindful breathing session
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -175,11 +169,11 @@ class FastAwarenessPauseActivity : ComponentActivity() {
         val timeLimitMinutes = (intent?.getIntExtra(OverlayIntentContract.EXTRA_TIME_LIMIT_MINUTES, 0) ?: 0)
             .coerceAtLeast(0)
         val cycles = (intent?.getIntExtra(OverlayIntentContract.EXTRA_PAUSE_CYCLES, DEFAULT_PAUSE_CYCLES)
-            ?: DEFAULT_PAUSE_CYCLES).coerceIn(1, 20)
+            ?: DEFAULT_PAUSE_CYCLES).coerceAtLeast(1)
         val cycleSeconds = (intent?.getIntExtra(
             OverlayIntentContract.EXTRA_PAUSE_CYCLE_SECONDS,
             DEFAULT_PAUSE_CYCLE_SECONDS
-        ) ?: DEFAULT_PAUSE_CYCLE_SECONDS).coerceIn(2, 30)
+        ) ?: DEFAULT_PAUSE_CYCLE_SECONDS).coerceAtLeast(2)
 
         return FastPausePayload(
             packageName = pkg,
@@ -202,7 +196,21 @@ class FastAwarenessPauseActivity : ComponentActivity() {
         if (payload.packageName.isNotBlank()) {
             RuntimeSessionState.clearApprovedSession(payload.packageName)
         }
-        logOutcomeAsync(payload.packageName, PauseEventEntity.OUTCOME_STAY_PRESENT, refreshWidget = true)
+        val appContext = applicationContext
+        backgroundScope.launch {
+            val app = appContext as? BePresentApp ?: return@launch
+            runCatching {
+                app.database.pauseEventDao().insert(
+                    PauseEventEntity(
+                        dateKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
+                        packageName = payload.packageName,
+                        outcome = PauseEventEntity.OUTCOME_STAY_PRESENT,
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+            runCatching { BePresentWidget.refreshAll(appContext) }
+        }
         navigateHomeAndFinish()
     }
 
@@ -211,32 +219,31 @@ class FastAwarenessPauseActivity : ComponentActivity() {
         actionTaken = true
 
         val todayKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-        if (payload.packageName.isNotBlank()) {
-            RuntimeSessionState.approveActiveSession(payload.packageName)
-            RuntimeSessionState.recordLocalOpen(payload.packageName, todayKey)
-        }
-        RuntimeSessionState.lastOverlayLaunchMillis = System.currentTimeMillis()
-        logOutcomeAsync(payload.packageName, PauseEventEntity.OUTCOME_CONTINUE, refreshWidget = false)
-        finish()
-    }
-
-    private fun logOutcomeAsync(packageName: String, outcome: String, refreshWidget: Boolean) {
         val appContext = applicationContext
-        backgroundScope.launch {
-            val app = appContext as? BePresentApp ?: return@launch
-            runCatching {
-                app.database.pauseEventDao().insert(
-                    PauseEventEntity(
-                        dateKey = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
-                        packageName = packageName,
-                        outcome = outcome,
-                        timestampMillis = System.currentTimeMillis()
-                    )
-                )
+
+        // Record confirmed open cleanly in Room + RuntimeSessionState before exiting into the app
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                val app = appContext as? BePresentApp
+                if (app != null && payload.packageName.isNotBlank()) {
+                    runCatching {
+                        app.database.pauseEventDao().insert(
+                            PauseEventEntity(
+                                dateKey = todayKey,
+                                packageName = payload.packageName,
+                                outcome = PauseEventEntity.OUTCOME_CONTINUE,
+                                timestampMillis = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
             }
-            if (refreshWidget) {
-                runCatching { BePresentWidget.refreshAll(appContext) }
+            if (payload.packageName.isNotBlank()) {
+                RuntimeSessionState.recordLocalOpen(payload.packageName, todayKey)
+                RuntimeSessionState.approveActiveSession(payload.packageName)
             }
+            RuntimeSessionState.lastOverlayLaunchMillis = System.currentTimeMillis()
+            finish()
         }
     }
 
@@ -265,9 +272,8 @@ private fun FastAwarenessPauseScreen(
     val view = LocalView.current
 
     val totalCycles = payload.pauseCycles
-    val cycleSeconds = payload.pauseCycleSeconds
-    val cycleDurationMs = remember(cycleSeconds) { cycleSeconds * 1000L }
-    val totalDurationMs = remember(totalCycles, cycleDurationMs) { totalCycles * cycleDurationMs }
+    val cycleDurationMs = remember(payload.pauseCycleSeconds) { payload.pauseCycleSeconds.toLong() * 1000L }
+    val totalDurationMs = remember(totalCycles, cycleDurationMs) { totalCycles.toLong() * cycleDurationMs }
 
     var elapsedTotalMs by remember(payload.launchNonce) { mutableLongStateOf(0L) }
 
@@ -283,15 +289,10 @@ private fun FastAwarenessPauseScreen(
     }
 
     val isCompleted = elapsedTotalMs >= totalDurationMs
-    val completedCyclesCount = if (isCompleted) {
-        totalCycles
-    } else {
-        (elapsedTotalMs / cycleDurationMs).toInt().coerceIn(0, totalCycles)
-    }
     val currentCycleIndex = if (isCompleted) {
         totalCycles - 1
     } else {
-        completedCyclesCount.coerceIn(0, totalCycles - 1)
+        (elapsedTotalMs / cycleDurationMs).toInt().coerceIn(0, totalCycles - 1)
     }
     val elapsedInCycleMs = if (isCompleted) cycleDurationMs else elapsedTotalMs % cycleDurationMs
     val cycleFraction = (elapsedInCycleMs.toFloat() / cycleDurationMs.toFloat()).coerceIn(0f, 1f)
@@ -302,7 +303,7 @@ private fun FastAwarenessPauseScreen(
         else -> BreathPhase.EXHALE
     }
 
-    // Smooth sinusoidal expansion during first half (4s inhale) and contraction during second half (4s exhale)
+    // Smooth sinusoidal expansion during first half (inhale) and contraction during second half (exhale)
     val breathOpenness = when (phase) {
         BreathPhase.INHALE -> {
             val t = (cycleFraction / 0.5f).coerceIn(0f, 1f)
@@ -312,23 +313,10 @@ private fun FastAwarenessPauseScreen(
             val t = ((cycleFraction - 0.5f) / 0.5f).coerceIn(0f, 1f)
             (0.5 + 0.5 * cos(t * PI)).toFloat()
         }
-        BreathPhase.COMPLETE -> 0.28f
+        BreathPhase.COMPLETE -> 0.30f
     }
 
-    // Resets cleanly 8..7..6..5..4..3..2..1 for each breath cycle
-    val cycleSecondsRemaining = if (isCompleted) {
-        0
-    } else {
-        ((cycleDurationMs - elapsedInCycleMs + 999L) / 1000L).toInt().coerceIn(1, cycleSeconds)
-    }
-
-    val totalRemainingSeconds = if (isCompleted) {
-        0
-    } else {
-        ((totalDurationMs - elapsedTotalMs + 999L) / 1000L).toInt().coerceAtLeast(1)
-    }
-
-    // Subtle haptic tick on every Breathe in / Breathe out transition and completion
+    // Soft haptic tick on every Breathe in / Breathe out transition and completion
     LaunchedEffect(payload.launchNonce, currentCycleIndex, phase) {
         when (phase) {
             BreathPhase.INHALE -> triggerSubtleHaptic(context, view, durationMs = 18L, amplitude = 58)
@@ -364,7 +352,7 @@ private fun FastAwarenessPauseScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Quiet editorial top header: real app icon + app name + live quota line
+            // Quiet top header: real app icon + app name + subtle opens/time stat
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(top = 18.dp)
@@ -391,25 +379,23 @@ private fun FastAwarenessPauseScreen(
                 )
             }
 
-            // Centerpiece: Organic 6-petal breathing halo + 8s cycle countdown + 8 progress dots
+            // Centerpiece: pure serene breathing circle with NO numeric timers or counters
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                BotanicalBreathingHalo(
+                SereneBreathingCircle(
                     breathOpenness = breathOpenness,
-                    cycleFraction = if (isCompleted) 1f else cycleFraction,
-                    secondsRemaining = cycleSecondsRemaining,
                     isCompleted = isCompleted
                 )
 
-                Spacer(modifier = Modifier.height(26.dp))
+                Spacer(modifier = Modifier.height(30.dp))
 
                 AnimatedContent(
                     targetState = phase,
                     transitionSpec = {
-                        fadeIn(tween(340, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(260, easing = FastOutSlowInEasing))
+                        fadeIn(tween(380, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(280, easing = FastOutSlowInEasing))
                     },
                     label = "breathPrompt"
                 ) { activePhase ->
@@ -426,36 +412,13 @@ private fun FastAwarenessPauseScreen(
                         } else {
                             OledColors.TextPrimary
                         },
-                        fontWeight = FontWeight.Normal,
+                        fontWeight = FontWeight.Light,
                         textAlign = TextAlign.Center
                     )
                 }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = if (isCompleted) {
-                        "$totalCycles breaths complete"
-                    } else {
-                        "Breath ${currentCycleIndex + 1} of $totalCycles"
-                    },
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                    color = OledColors.TextSecondary,
-                    letterSpacing = 0.2.sp
-                )
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                BreathCycleDots(
-                    totalCycles = totalCycles,
-                    completedCycles = completedCyclesCount,
-                    activeCycleIndex = currentCycleIndex,
-                    isCompleted = isCompleted,
-                    breathOpenness = breathOpenness
-                )
             }
 
-            // Bottom tactile controls: Ivory Stay Present CTA + locked/unlocked Open button
+            // Bottom tactile controls: Ivory Stay Present CTA + timer-free locked/unlocked button
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -468,12 +431,6 @@ private fun FastAwarenessPauseScreen(
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
-
-                val openButtonLabel = if (isCompleted) {
-                    "Open ${payload.appName}"
-                } else {
-                    "Open ${payload.appName} in ${totalRemainingSeconds}s · Breath ${currentCycleIndex + 1} of $totalCycles"
-                }
 
                 OutlinedButton(
                     onClick = onContinue,
@@ -495,8 +452,8 @@ private fun FastAwarenessPauseScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp)
                 ) {
                     Text(
-                        text = openButtonLabel,
-                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        text = if (isCompleted) "Open ${payload.appName}" else "Breathe to continue",
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isCompleted) FontWeight.Medium else FontWeight.Normal,
                         maxLines = 1
                     )
@@ -507,14 +464,12 @@ private fun FastAwarenessPauseScreen(
 }
 
 @Composable
-private fun BotanicalBreathingHalo(
+private fun SereneBreathingCircle(
     breathOpenness: Float,
-    cycleFraction: Float,
-    secondsRemaining: Int,
     isCompleted: Boolean
 ) {
     Box(
-        modifier = Modifier.size(264.dp),
+        modifier = Modifier.size(276.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -524,8 +479,8 @@ private fun BotanicalBreathingHalo(
             val center = Offset(size.width / 2f, size.height / 2f)
             val maxRadius = minDim / 2f
 
-            // 1. Subtle atmospheric obsidian luminance behind the petals
-            val ambientAlpha = 0.04f + 0.09f * breathOpenness
+            // 1. Soft atmospheric radial breath luminance
+            val ambientAlpha = 0.05f + 0.11f * breathOpenness
             drawCircle(
                 brush = Brush.radialGradient(
                     0.0f to OledColors.AuraCyan.copy(alpha = ambientAlpha),
@@ -538,11 +493,11 @@ private fun BotanicalBreathingHalo(
                 center = center
             )
 
-            // 2. Organic 6-petal translucent botanical bloom
+            // 2. Organic 6-petal translucent botanical breathing bloom
             val petalCount = 6
-            val petalRadius = maxRadius * (0.25f + 0.14f * breathOpenness)
-            val petalDistance = maxRadius * (0.04f + 0.22f * breathOpenness)
-            val rotationDeg = -90f + 36f * breathOpenness
+            val petalRadius = maxRadius * (0.24f + 0.16f * breathOpenness)
+            val petalDistance = maxRadius * (0.04f + 0.23f * breathOpenness)
+            val rotationDeg = -90f + 38f * breathOpenness
 
             for (i in 0 until petalCount) {
                 val angleRad = (rotationDeg + i * (360f / petalCount)) * (PI / 180.0)
@@ -551,7 +506,7 @@ private fun BotanicalBreathingHalo(
                     y = center.y + sin(angleRad).toFloat() * petalDistance
                 )
                 val petalTint = if (i % 2 == 0) OledColors.AuraCyan else OledColors.AuraBlue
-                val petalAlpha = if (isCompleted) 0.14f else (0.10f + 0.09f * breathOpenness)
+                val petalAlpha = if (isCompleted) 0.16f else (0.11f + 0.10f * breathOpenness)
 
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -567,152 +522,29 @@ private fun BotanicalBreathingHalo(
                 )
             }
 
-            // Soft quiet inner obsidian core for crisp numeral contrast
-            val coreRadius = maxRadius * (0.28f + 0.06f * breathOpenness)
+            // 3. Whisper-thin breathing boundary ring expanding & contracting gently with the petals
+            val breathingRingRadius = maxRadius * (0.34f + 0.46f * breathOpenness)
             drawCircle(
-                brush = Brush.radialGradient(
-                    0.0f to DeepObsidianCanvas.copy(alpha = 0.60f),
-                    0.75f to DeepObsidianCanvas.copy(alpha = 0.26f),
-                    1.0f to Color.Transparent,
-                    center = center,
-                    radius = coreRadius
-                ),
-                radius = coreRadius,
-                center = center
-            )
-
-            // 3. Delicate outer cadence ring sweeping cleanly across each 8-second cycle
-            val ringRadius = maxRadius * 0.87f
-            val ringTopLeft = Offset(center.x - ringRadius, center.y - ringRadius)
-            val ringSize = Size(ringRadius * 2f, ringRadius * 2f)
-
-            drawCircle(
-                color = Color(0x14FFFFFF),
-                radius = ringRadius,
+                color = OledColors.AuraCyan.copy(alpha = 0.10f + 0.16f * breathOpenness),
+                radius = breathingRingRadius,
                 center = center,
                 style = Stroke(width = 1.dp.toPx())
             )
-
-            val sweepDeg = (cycleFraction * 360f).coerceIn(0f, 360f)
-            if (sweepDeg > 0.5f) {
-                val strokePx = 2.5.dp.toPx()
-                val arcBrush = Brush.sweepGradient(
-                    0.0f to OledColors.AuraCyan.copy(alpha = 0.55f),
-                    0.5f to OledColors.AuraCyan.copy(alpha = 0.85f),
-                    1.0f to OledColors.IvoryButton.copy(alpha = 0.92f),
-                    center = center
-                )
-                rotate(degrees = -90f, pivot = center) {
-                    drawArc(
-                        brush = arcBrush,
-                        startAngle = 0f,
-                        sweepAngle = sweepDeg,
-                        useCenter = false,
-                        topLeft = ringTopLeft,
-                        size = ringSize,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                    )
-                }
-            }
         }
 
-        // Centerpiece: calm tabular 8..1 second timer (or check mark once all 8 breaths finish)
-        AnimatedContent(
-            targetState = isCompleted,
-            transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(240)) },
-            label = "haloCenter"
-        ) { done ->
-            if (done) {
-                Surface(
-                    shape = CircleShape,
-                    color = OledColors.AuraCyan.copy(alpha = 0.14f),
-                    border = BorderStroke(0.75.dp, OledColors.AuraCyan.copy(alpha = 0.55f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Breathing pause complete",
-                        tint = OledColors.AuraCyan,
-                        modifier = Modifier
-                            .padding(14.dp)
-                            .size(30.dp)
-                    )
-                }
-            } else {
-                Text(
-                    text = secondsRemaining.toString(),
-                    style = MaterialTheme.typography.displayLarge.tabular().copy(
-                        fontSize = 58.sp,
-                        lineHeight = 62.sp,
-                        fontWeight = FontWeight.ExtraLight,
-                        letterSpacing = (-1.5).sp
-                    ),
-                    color = OledColors.TextPrimary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BreathCycleDots(
-    totalCycles: Int,
-    completedCycles: Int,
-    activeCycleIndex: Int,
-    isCompleted: Boolean,
-    breathOpenness: Float
-) {
-    val spacing = if (totalCycles <= 10) 10.dp else 6.dp
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(spacing),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        for (i in 0 until totalCycles) {
-            val isDone = isCompleted || i < completedCycles
-            val isActive = !isCompleted && i == activeCycleIndex
-
-            val dotSize by animateDpAsState(
-                targetValue = when {
-                    isActive -> 10.dp
-                    isDone -> 7.dp
-                    else -> 6.dp
-                },
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                label = "dotSize_$i"
-            )
-            val dotColor by animateColorAsState(
-                targetValue = when {
-                    isDone -> OledColors.AuraCyan
-                    isActive -> OledColors.IvoryButton
-                    else -> Color(0x26FFFFFF)
-                },
-                animationSpec = tween(durationMillis = 280),
-                label = "dotColor_$i"
-            )
-
-            if (isActive) {
-                Box(
-                    modifier = Modifier.size(dotSize),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val r = size.minDimension / 2f
-                        drawCircle(
-                            color = OledColors.AuraCyan.copy(alpha = 0.25f + 0.45f * breathOpenness),
-                            radius = r,
-                            style = Stroke(width = 1.5.dp.toPx())
-                        )
-                        drawCircle(
-                            color = dotColor,
-                            radius = r * (0.42f + 0.22f * breathOpenness)
-                        )
-                    }
-                }
-            } else {
-                Box(
+        if (isCompleted) {
+            Surface(
+                shape = CircleShape,
+                color = OledColors.AuraCyan.copy(alpha = 0.14f),
+                border = BorderStroke(0.75.dp, OledColors.AuraCyan.copy(alpha = 0.55f))
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Breathing pause complete",
+                    tint = OledColors.AuraCyan,
                     modifier = Modifier
-                        .size(dotSize)
-                        .clip(CircleShape)
-                        .background(dotColor)
+                        .padding(14.dp)
+                        .size(30.dp)
                 )
             }
         }
@@ -727,10 +559,10 @@ private fun buildPauseStatsLine(
 ): String {
     val openPart = if (openLimit > 0) {
         val nextOpen = (todayOpens + 1).coerceAtLeast(1)
-        "Open $nextOpen of $openLimit"
+        "Open $nextOpen / $openLimit"
     } else {
         val shownOpens = todayOpens.coerceAtLeast(0)
-        if (shownOpens == 1) "1 open today" else "$shownOpens opens today"
+        if (shownOpens == 1) "1 open" else "$shownOpens opens"
     }
 
     val timePart = if (timeLimitMinutes > 0) {

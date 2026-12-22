@@ -21,6 +21,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -89,7 +94,6 @@ import com.bepresent.local.ui.components.formatMinutes
 import com.bepresent.local.ui.theme.BePresentTheme
 import com.bepresent.local.ui.theme.OledColors
 import com.bepresent.local.ui.theme.tabular
-import java.util.Locale
 
 private val LimitObsidianCanvas = Color(0xFF050608)
 private const val DEFAULT_TEMP_WAIT_SECONDS = 120
@@ -192,11 +196,11 @@ class BlockOverlayActivity : ComponentActivity() {
         val tempWaitSeconds = (intent?.getIntExtra(
             OverlayIntentContract.EXTRA_TEMP_WAIT_SECONDS,
             DEFAULT_TEMP_WAIT_SECONDS
-        ) ?: DEFAULT_TEMP_WAIT_SECONDS).coerceIn(10, 600)
+        ) ?: DEFAULT_TEMP_WAIT_SECONDS).coerceAtLeast(10)
         val tempGrantMinutes = (intent?.getIntExtra(
             OverlayIntentContract.EXTRA_TEMP_GRANT_MINUTES,
             DEFAULT_TEMP_GRANT_MINUTES
-        ) ?: DEFAULT_TEMP_GRANT_MINUTES).coerceIn(1, 30)
+        ) ?: DEFAULT_TEMP_GRANT_MINUTES).coerceAtLeast(1)
 
         return LimitOverlayPayload(
             packageName = pkg,
@@ -252,16 +256,16 @@ private fun LimitReachedFlow(
     var elapsedWaitMs by remember(payload.launchNonce) { mutableLongStateOf(0L) }
     var wasResetByBackground by remember(payload.launchNonce) { mutableStateOf(false) }
 
-    val totalWaitMs = remember(payload.tempWaitSeconds) { payload.tempWaitSeconds * 1000L }
+    val totalWaitMs = remember(payload.tempWaitSeconds) { payload.tempWaitSeconds.toLong() * 1000L }
     val isWaitComplete = elapsedWaitMs >= totalWaitMs
 
-    // Keep screen awake during the uninterrupted 2-minute countdown
+    // Keep screen awake during the uninterrupted wait
     KeepScreenOnEffect(
         context = context,
         keepOn = stage == LimitOverlayStage.TEMP_ACCESS_WAIT && !isWaitComplete
     )
 
-    // Reset 2-minute countdown cleanly if user leaves the screen (ON_STOP) before it reaches 0:00
+    // Reset wait cleanly if user leaves the screen (ON_STOP) before the ring completes
     DisposableEffect(lifecycleOwner, payload.launchNonce) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -280,7 +284,7 @@ private fun LimitReachedFlow(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Smooth VSYNC-aligned uninterrupted 2-minute wait loop
+    // Smooth VSYNC-aligned uninterrupted wait loop
     LaunchedEffect(stage, isResumed, payload.launchNonce, totalWaitMs) {
         if (stage != LimitOverlayStage.TEMP_ACCESS_WAIT || !isResumed) return@LaunchedEffect
         if (elapsedWaitMs >= totalWaitMs) return@LaunchedEffect
@@ -294,7 +298,7 @@ private fun LimitReachedFlow(
         }
     }
 
-    // Gentle haptic cue when 2-minute wait completes
+    // Gentle haptic cue when wait completes
     LaunchedEffect(isWaitComplete, stage) {
         if (stage == LimitOverlayStage.TEMP_ACCESS_WAIT && isWaitComplete) {
             triggerCompletionHaptic(context, view)
@@ -328,16 +332,10 @@ private fun LimitReachedFlow(
                 }
 
                 LimitOverlayStage.TEMP_ACCESS_WAIT -> {
-                    val remainingSeconds = if (isWaitComplete) {
-                        0
-                    } else {
-                        ((totalWaitMs - elapsedWaitMs + 999L) / 1000L).toInt().coerceAtLeast(1)
-                    }
                     val progress = (elapsedWaitMs.toFloat() / totalWaitMs.toFloat()).coerceIn(0f, 1f)
 
                     TempAccessWaitView(
                         payload = payload,
-                        remainingSeconds = remainingSeconds,
                         progress = progress,
                         isComplete = isWaitComplete,
                         wasResetByBackground = wasResetByBackground,
@@ -369,14 +367,12 @@ private fun LimitReachedMainView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Quiet top eyebrow
         KickerLabel(
             text = kickerText,
             dotColor = OledColors.AuraAmber,
             modifier = Modifier.padding(top = 20.dp)
         )
 
-        // Centerpiece: Real app icon + title + clear quota stat
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth()
@@ -436,7 +432,6 @@ private fun LimitReachedMainView(
             )
         }
 
-        // Bottom controls: Prominent Ivory "Stay Present" + subtle "Need 5 more minutes?"
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -467,7 +462,6 @@ private fun LimitReachedMainView(
 @Composable
 private fun TempAccessWaitView(
     payload: LimitOverlayPayload,
-    remainingSeconds: Int,
     progress: Float,
     isComplete: Boolean,
     wasResetByBackground: Boolean,
@@ -475,14 +469,22 @@ private fun TempAccessWaitView(
     onOpenForTempMinutes: () -> Unit,
     onCancelWait: () -> Unit
 ) {
-    val waitLabel = formatWaitDurationWords(payload.tempWaitSeconds)
+    val pulseTransition = rememberInfiniteTransition(label = "waitAmbientPulse")
+    val pulse by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ambientPulse"
+    )
 
     Column(
         modifier = Modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Quiet top header with app icon
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(top = 18.dp)
@@ -499,7 +501,7 @@ private fun TempAccessWaitView(
             )
         }
 
-        // Centerpiece: Precision radial countdown ring 2:00 -> 0:00
+        // Centerpiece: serene circular progress ring with NO ticking numeric clock
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth()
@@ -513,9 +515,24 @@ private fun TempAccessWaitView(
                     if (minDim <= 0f) return@Canvas
 
                     val center = Offset(size.width / 2f, size.height / 2f)
-                    val radius = minDim / 2f - 10.dp.toPx()
+                    val maxRadius = minDim / 2f
+                    val radius = maxRadius - 10.dp.toPx()
                     val topLeft = Offset(center.x - radius, center.y - radius)
                     val arcSize = Size(radius * 2f, radius * 2f)
+
+                    // Soft breathing ambient luminance inside the ring
+                    val glowTint = if (isComplete) OledColors.AuraCyan else OledColors.AuraAmber
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to glowTint.copy(alpha = 0.06f + 0.06f * pulse),
+                            0.65f to glowTint.copy(alpha = 0.02f),
+                            1.0f to Color.Transparent,
+                            center = center,
+                            radius = radius
+                        ),
+                        radius = radius,
+                        center = center
+                    )
 
                     // Subtle matte track hairline
                     drawCircle(
@@ -525,11 +542,12 @@ private fun TempAccessWaitView(
                         style = Stroke(width = 1.dp.toPx())
                     )
 
+                    // Smoothly filling circular progress ring
                     val sweepDeg = (progress * 360f).coerceIn(0f, 360f)
                     if (sweepDeg > 0.5f) {
                         val arcBrush = Brush.sweepGradient(
-                            0.0f to (if (isComplete) OledColors.AuraCyan else OledColors.AuraAmber).copy(alpha = 0.6f),
-                            0.65f to if (isComplete) OledColors.AuraCyan else OledColors.AuraAmber,
+                            0.0f to glowTint.copy(alpha = 0.58f),
+                            0.65f to glowTint,
                             1.0f to OledColors.IvoryButton,
                             center = center
                         )
@@ -568,24 +586,13 @@ private fun TempAccessWaitView(
                             )
                         }
                     } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = formatWaitClock(remainingSeconds),
-                                style = MaterialTheme.typography.displayLarge.tabular().copy(
-                                    fontSize = 54.sp,
-                                    lineHeight = 58.sp,
-                                    fontWeight = FontWeight.ExtraLight,
-                                    letterSpacing = (-1.4).sp
-                                ),
-                                color = OledColors.TextPrimary
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "uninterrupted",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OledColors.TextSecondary
-                            )
-                        }
+                        Text(
+                            text = "Take a moment...",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = OledColors.TextPrimary.copy(alpha = 0.72f + 0.22f * pulse),
+                            fontWeight = FontWeight.Light,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             }
@@ -596,7 +603,7 @@ private fun TempAccessWaitView(
                 text = if (isComplete) {
                     "${payload.tempGrantMinutes} extra minutes ready"
                 } else {
-                    "Wait $waitLabel to unlock ${payload.tempGrantMinutes} extra minutes. Leaving this screen resets the timer."
+                    "Stay on this screen until the circle completes. Leaving resets your progress."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (isComplete) OledColors.AuraCyan else OledColors.TextSecondary,
@@ -607,7 +614,7 @@ private fun TempAccessWaitView(
             if (wasResetByBackground && !isComplete) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Timer reset when you left this screen.",
+                    text = "Progress reset when you left this screen.",
                     style = MaterialTheme.typography.bodySmall,
                     color = OledColors.AuraAmber,
                     textAlign = TextAlign.Center
@@ -615,7 +622,6 @@ private fun TempAccessWaitView(
             }
         }
 
-        // Bottom controls: Always-available Stay Present + Unlocked "Open <App> for 5 minutes"
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -744,23 +750,6 @@ private fun defaultSubtitleFor(
         } else {
             "You've reached today's open limit for $appName."
         }
-    }
-}
-
-private fun formatWaitClock(totalSeconds: Int): String {
-    val safe = totalSeconds.coerceAtLeast(0)
-    val mins = safe / 60
-    val secs = safe % 60
-    return String.format(Locale.US, "%d:%02d", mins, secs)
-}
-
-private fun formatWaitDurationWords(totalSeconds: Int): String {
-    val safe = totalSeconds.coerceAtLeast(1)
-    return if (safe % 60 == 0) {
-        val mins = safe / 60
-        if (mins == 1) "1 minute" else "$mins minutes"
-    } else {
-        "$safe seconds"
     }
 }
 
